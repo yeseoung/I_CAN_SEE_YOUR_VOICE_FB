@@ -13,6 +13,16 @@ from fastapi.staticfiles import StaticFiles
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from pathlib import Path
 
+import hashlib
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from pwdlib import PasswordHash
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from model_api_test.database import engine
+
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "models" / "multi_hand_gesture_classifier.tflite"
