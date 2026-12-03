@@ -23,6 +23,9 @@ from sqlalchemy.exc import IntegrityError
 
 from model_api_test.database import engine
 
+# 비밀번호를 안전하게 해시하기 위한 객체
+password_hasher = PasswordHash.recommended()
+
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "models" / "multi_hand_gesture_classifier.tflite"
@@ -237,50 +240,271 @@ async def recognition():
     return FileResponse(STATIC_DIR / "index.html")
 
 
-# --- 더미 로그인 / 회의: 모두 메모리에만 저장(서버 재시작하면 사라짐) ---
-DUMMY_USERS = {
-    "alice": "1234", "bob": "1234", "demo": "demo",
-    # 1:1 통화 테스트용 관리자 계정 (권한 차이는 아직 없음)
-    "admin1": "admin1234", "admin2": "admin1234",
-}
-ADMINS = {"admin1", "admin2"}
-# 세션 토큰 -> 아이디. 로그인할 때마다 새 토큰이라 탭마다 다른 계정으로 쓸 수 있다
-sessions: dict[str, str] = {}
-meetings: dict[str, str] = {}  # 회의 코드 -> 개설자 이름
+
+# --- DB 로그인 세션 / 회의 관리 ---
+
+# 회의 코드 -> 개설자 이름
+meetings: dict[str, str] = {}
+
 # 회의 코드 -> {peerId: {"ws": WebSocket, "name": str}}
 rooms: dict[str, dict[str, dict]] = {}
 
 
+def get_session_user(token: str | None) -> str | None:
+    """토큰을 이용해 DB에서 로그인 사용자를 확인한다."""
+    if not token:
+        return None
+
+    # 원본 토큰 대신 SHA-256 해시값으로 DB 조회
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("""
+                SELECT u.display_name
+                FROM user_sessions AS s
+                JOIN users AS u ON s.user_id = u.user_id
+                WHERE s.token_hash = :token_hash
+                  AND s.revoked_at IS NULL
+                  AND s.expires_at > NOW()
+            """),
+            {"token_hash": token_hash},
+        ).first()
+
+    return row.display_name if row else None
+
+
 def session_user(req: Request) -> str | None:
-    return sessions.get(req.headers.get("authorization", "").removeprefix("Bearer "))
+    """요청 헤더의 로그인 토큰으로 사용자를 확인한다."""
+    authorization = req.headers.get("authorization", "")
+    token = authorization.removeprefix("Bearer ").strip()
+
+    return get_session_user(token)
 
 
 def unauthorized():
     return JSONResponse({"error": "로그인이 필요합니다."}, status_code=401)
 
 
+# --- 회원가입 API ---
+@app.post("/api/register")
+async def register(req: Request):
+    body = await req.json()
+
+    # 회원가입 입력값 가져오기
+    display_name = str(body.get("display_name") or "").strip()
+    email = str(body.get("email") or "").strip().lower()
+    password = str(body.get("password") or "")
+    confirm_password = str(body.get("confirm_password") or "")
+
+    # 필수 입력값 확인
+    if not display_name or not email or not password or not confirm_password:
+        return JSONResponse(
+            {"ok": False, "error": "모든 항목을 입력해주세요."},
+            status_code=400,
+        )
+
+    # 입력 길이 확인
+    if len(display_name) > 50 or len(email) > 255:
+        return JSONResponse(
+            {"ok": False, "error": "이름 또는 이메일의 입력 길이를 확인해주세요."},
+            status_code=400,
+        )
+
+    # 이메일 형식 확인
+    if "@" not in email or "." not in email.split("@")[-1]:
+        return JSONResponse(
+            {"ok": False, "error": "올바른 이메일 주소를 입력해주세요."},
+            status_code=400,
+        )
+
+    # 비밀번호 확인
+    if password != confirm_password:
+        return JSONResponse(
+            {"ok": False, "error": "비밀번호가 일치하지 않습니다."},
+            status_code=400,
+        )
+
+    # 비밀번호 해시 생성
+    hashed_password = password_hasher.hash(password)
+
+    try:
+        with engine.begin() as conn:
+            # 이메일 중복 확인
+            existing_user = conn.execute(
+                text("""
+                    SELECT user_id
+                    FROM users
+                    WHERE email = :email
+                """),
+                {"email": email},
+            ).first()
+
+            if existing_user:
+                return JSONResponse(
+                    {"ok": False, "error": "이미 사용 중인 이메일입니다."},
+                    status_code=409,
+                )
+
+            # 사용자 정보 저장
+            conn.execute(
+                text("""
+                    INSERT INTO users (
+                        user_id,
+                        email,
+                        password_hash,
+                        display_name
+                    )
+                    VALUES (
+                        :user_id,
+                        :email,
+                        :password_hash,
+                        :display_name
+                    )
+                """),
+                {
+                    "user_id": uuid.uuid4(),
+                    "email": email,
+                    "password_hash": hashed_password,
+                    "display_name": display_name,
+                },
+            )
+
+        return {
+            "ok": True,
+            "message": "회원가입이 완료되었습니다.",
+        }
+
+    except IntegrityError:
+        return JSONResponse(
+            {"ok": False, "error": "이미 사용 중인 이메일입니다."},
+            status_code=409,
+        )
+
+
+
 @app.post("/api/login")
 async def login(req: Request):
     body = await req.json()
-    name = str(body.get("username", "")).strip()
-    password = str(body.get("password", ""))
 
-    if DUMMY_USERS.get(name) == password:
-        token = secrets.token_urlsafe(32)
-        sessions[token] = name
-        role = "admin" if name in ADMINS else "user"
-        return {"ok": True, "name": name, "role": role, "token": token}
+    # 로그인 입력값 가져오기
+    email = str(body.get("email") or "").strip().lower()
+    password = str(body.get("password") or "")
 
-    return JSONResponse(
-        {"ok": False, "error": "아이디 또는 비밀번호가 올바르지 않습니다."},
-        status_code=401,
-    )
+    # 필수 입력값 확인
+    if not email or not password:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "정보가 올바르지 않습니다. 다시 입력해주세요.",
+            },
+            status_code=401,
+        )
+
+    # 이메일로 사용자 조회
+    with engine.connect() as conn:
+        user = conn.execute(
+            text("""
+                SELECT user_id, email, password_hash, display_name
+                FROM users
+                WHERE email = :email
+            """),
+            {"email": email},
+        ).first()
+
+    # 사용자가 없거나 비밀번호가 틀린 경우
+    if user is None or not password_hasher.verify(
+        password, user.password_hash
+    ):
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "정보가 올바르지 않습니다. 다시 입력해주세요.",
+            },
+            status_code=401,
+        )
+
+    # 로그인 토큰 생성
+    token = secrets.token_urlsafe(32)
+
+    # DB에는 토큰의 해시값만 저장
+    token_hash = hashlib.sha256(
+        token.encode("utf-8")
+    ).hexdigest()
+
+    # 세션 만료 시간 설정 (로그인 후 7일)
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(days=7)
+
+    # 로그인 세션 DB 저장
+    with engine.begin() as conn:
+        conn.execute(
+            text("""
+                INSERT INTO user_sessions (
+                    session_id,
+                    user_id,
+                    token_hash,
+                    created_at,
+                    last_activity_at,
+                    expires_at
+                )
+                VALUES (
+                    :session_id,
+                    :user_id,
+                    :token_hash,
+                    :created_at,
+                    :last_activity_at,
+                    :expires_at
+                )
+            """),
+            {
+                "session_id": uuid.uuid4(),
+                "user_id": user.user_id,
+                "token_hash": token_hash,
+                "created_at": now,
+                "last_activity_at": now,
+                "expires_at": expires_at,
+            },
+        )
+
+    return {
+        "ok": True,
+        "name": user.display_name,
+        "role": "user",
+        "token": token,
+    }
+
+
 
 
 @app.post("/api/logout")
 async def logout(req: Request):
-    sessions.pop(req.headers.get("authorization", "").removeprefix("Bearer "), None)
+    # 요청 헤더에서 로그인 토큰 가져오기
+    authorization = req.headers.get("authorization", "")
+    token = authorization.removeprefix("Bearer ").strip()
+
+    if not token:
+        return {"ok": True}
+
+    # 토큰을 SHA-256 해시로 변환
+    token_hash = hashlib.sha256(
+        token.encode("utf-8")
+    ).hexdigest()
+
+    # DB에서 해당 세션을 로그아웃 처리
+    with engine.begin() as conn:
+        conn.execute(
+            text("""
+                UPDATE user_sessions
+                SET revoked_at = NOW()
+                WHERE token_hash = :token_hash
+                  AND revoked_at IS NULL
+            """),
+            {"token_hash": token_hash},
+        )
+
     return {"ok": True}
+
 
 
 @app.post("/api/meetings")
@@ -333,8 +557,9 @@ async def room_broadcast(code: str, message: dict, exclude: str | None = None):
 @app.websocket("/ws/room/{code}")
 async def room_ws(websocket: WebSocket, code: str):
     """WebRTC 시그널링 중계 + 참가/이탈 알림 + 수어 자막 중계."""
-    # shortcut: 토큰이 URL 쿼리라 서버 접속 로그에 남는다. 실제 배포 전에 첫 메시지 인증으로 바꾼다
-    name = sessions.get(websocket.query_params.get("token", ""))
+    # DB 세션을 이용해 WebSocket 사용자 인증
+    token = websocket.query_params.get("token", "")
+    name = get_session_user(token)
     if name is None or code not in meetings:
         await websocket.close(code=1008)
         return

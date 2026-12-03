@@ -44,14 +44,116 @@ async function api(path, opts = {}) {
 
 const initial = (name) => (name?.[0] || "U").toUpperCase();
 
+
+// ---------- 회원가입 ----------
+function Register({ onBack }) {
+    const [displayName, setDisplayName] = useState("");
+    const [email, setEmail] = useState("");
+    const [password, setPassword] = useState("");
+    const [confirmPassword, setConfirmPassword] = useState("");
+    const [msg, setMsg] = useState("");
+    const [busy, setBusy] = useState(false);
+
+    const submit = async (e) => {
+        e.preventDefault();
+        setMsg("");
+
+        if (password !== confirmPassword) {
+            setMsg("비밀번호가 일치하지 않습니다.");
+            return;
+        }
+
+        setBusy(true);
+
+        try {
+            const res = await fetch("/api/register", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    display_name: displayName.trim(),
+                    email: email.trim(),
+                    password,
+                    confirm_password: confirmPassword
+                }),
+            });
+
+            const data = await res.json();
+
+            if (!res.ok || !data.ok) {
+                setMsg(data.error || "회원가입에 실패했습니다.");
+                return;
+            }
+
+            alert("회원가입이 완료되었습니다. 로그인해주세요.");
+            onBack();
+        } catch (err) {
+            setMsg("서버에 연결할 수 없습니다.");
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return html`
+        <main class="login">
+            <section class="login-hero">
+                <div class="wordmark">SORI</div>
+                <div class="hero-body">
+                    <h1>손으로 말하면<br />자막으로 전해집니다</h1>
+                    <p>지문자를 실시간으로 한글 자막으로 바꿔 주는 1:1 화상회의입니다.</p>
+                </div>
+                <div class="hero-foot">손 모양 인식은 내 브라우저에서, 글자 판별은 서버에서 합니다.</div>
+            </section>
+
+            <section class="login-panel">
+                <div class="login-box">
+                    <h2>회원가입</h2>
+                    <p class="lead">SORI 계정을 만들어 서비스를 이용해 보세요.</p>
+
+                    <form onSubmit=${submit}>
+                        <label class="field">
+                            <span>이름</span>
+                            <input value=${displayName} onInput=${e => setDisplayName(e.target.value)} autoComplete="name" required />
+                        </label>
+                        <label class="field">
+                            <span>이메일</span>
+                            <input type="email" value=${email} onInput=${e => setEmail(e.target.value)} autoComplete="email" required />
+                        </label>
+                        <label class="field">
+                            <span>비밀번호</span>
+                            <input type="password" value=${password} onInput=${e => setPassword(e.target.value)} autoComplete="new-password" required />
+                        </label>
+                        <label class="field">
+                            <span>비밀번호 확인</span>
+                            <input type="password" value=${confirmPassword} onInput=${e => setConfirmPassword(e.target.value)} autoComplete="new-password" required />
+                        </label>
+
+                        <button class="btn btn-primary btn-block" type="submit" disabled=${busy}>
+                            ${busy ? "가입 중…" : "회원가입"}
+                        </button>
+                    </form>
+
+                    <p class="msg" role="status">${msg}</p>
+                    <button type="button" class="btn btn-line btn-block" onClick=${onBack}>
+                        로그인으로 돌아가기
+                    </button>
+                </div>
+            </section>
+        </main>`;
+}
+
+
 // ---------- 로그인 ----------
 function Login({ message, onLogin }) {
-    const [username, setUsername] = useState("demo");
+    const [showRegister, setShowRegister] = useState(false);
+    const [email, setEmail] = useState("");
     const [password, setPassword] = useState("demo");
     const [msg, setMsg] = useState({ text: message || "", info: false });
     const [busy, setBusy] = useState(false);
 
     useEffect(() => setMsg({ text: message || "", info: false }), [message]);
+    if (showRegister) {
+    return html`<${Register} onBack=${() => setShowRegister(false)} />`;
+}
 
     const submit = async (e) => {
         e.preventDefault();
@@ -61,7 +163,7 @@ function Login({ message, onLogin }) {
             const res = await fetch("/api/login", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ username: username.trim(), password }),
+                body: JSON.stringify({ email: email.trim(), password }),
             });
             const data = await res.json();
             if (!res.ok || !data.ok) { setMsg({ text: data.error || "로그인에 실패했습니다.", info: false }); return; }
@@ -98,16 +200,40 @@ function Login({ message, onLogin }) {
                 <h2>로그인</h2>
                 <p class="lead">회의를 열거나 코드로 참여하려면 로그인하세요.</p>
                 <form onSubmit=${submit}>
-                    <label class="field">
-                        <span>아이디</span>
-                        <input value=${username} onInput=${e => setUsername(e.target.value)} autoComplete="username" />
-                    </label>
-                    <label class="field">
-                        <span>비밀번호</span>
-                        <input type="password" value=${password} onInput=${e => setPassword(e.target.value)} autoComplete="current-password" />
-                    </label>
-                    <button class="btn btn-primary btn-block" type="submit" disabled=${busy}>${busy ? "로그인 중…" : "로그인"}</button>
-                </form>
+    <label class="field">
+        <span>이메일</span>
+        <input
+            type="email"
+            value=${email}
+            onInput=${e => setEmail(e.target.value)}
+            autoComplete="email"
+            required
+        />
+    </label>
+
+    <label class="field">
+        <span>비밀번호</span>
+        <input
+            type="password"
+            value=${password}
+            onInput=${e => setPassword(e.target.value)}
+            autoComplete="current-password"
+            required
+        />
+    </label>
+
+    <button class="btn btn-primary btn-block" type="submit" disabled=${busy}>
+        ${busy ? "로그인 중…" : "로그인"}
+    </button>
+
+    <button
+        type="button"
+        class="btn btn-line btn-block"
+        onClick=${() => setShowRegister(true)}
+    >
+        회원가입
+    </button>
+</form>
                 <p class=${"msg" + (msg.info ? " info" : "")} role="status">${msg.text}</p>
                 <div class="sep">또는</div>
                 <div class="social">
@@ -120,7 +246,6 @@ function Login({ message, onLogin }) {
                         Apple로 계속하기
                     </button>
                 </div>
-                <p class="hint">체험 계정: demo / demo, alice / 1234, bob / 1234</p>
             </div>
         </section>
     </main>`;
