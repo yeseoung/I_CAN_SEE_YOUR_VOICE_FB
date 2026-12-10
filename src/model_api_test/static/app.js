@@ -29,8 +29,16 @@ import("/static/hands.js")
     .catch(error => console.error("손 검출기 로드 실패:", error));
 
 // 탭마다 메모리에만 둔다: 탭 두 개로 다른 계정 로그인 가능
-let authToken = null;
+// sessionStorage도 탭마다 따로라서 유지되고, 새로고침해도 남는다
+let authToken = sessionStorage.getItem("authToken");
+const setToken = (t) => { authToken = t; t ? sessionStorage.setItem("authToken", t) : sessionStorage.removeItem("authToken"); };
 let onExpired = () => {};
+
+// 마지막 입력 시각. 1시간 입력이 없으면 로그아웃한다 (서버도 1시간 소식 없는 세션은 끝난 것으로 본다)
+const IDLE_MS = 60 * 60 * 1000;
+let lastInput = Date.now();
+for (const ev of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"])
+    addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true });
 
 // 세션 토큰을 붙여 API 호출. 401이면 세션이 끝난 것(서버 재시작 등)이라 로그인 화면으로 보낸다
 async function api(path, opts = {}) {
@@ -167,7 +175,7 @@ function Login({ message, onLogin }) {
             });
             const data = await res.json();
             if (!res.ok || !data.ok) { setMsg({ text: data.error || "로그인에 실패했습니다.", info: false }); return; }
-            authToken = data.token;
+            setToken(data.token);
             onLogin({ name: data.name, role: data.role });
         } catch (err) {
             setMsg({ text: "서버에 연결할 수 없습니다.", info: false });
@@ -203,10 +211,10 @@ function Login({ message, onLogin }) {
     <label class="field">
         <span>이메일</span>
         <input
-            type="email"
+            type="text"
             value=${email}
             onInput=${e => setEmail(e.target.value)}
-            autoComplete="email"
+            autoComplete="username"
             required
         />
     </label>
@@ -609,12 +617,38 @@ function App() {
     const [screen, setScreen] = useState("lobby");   // lobby | mypage
     const [room, setRoom] = useState(null);          // {code, stream}
     const [loginMsg, setLoginMsg] = useState("");
+    const [restoring, setRestoring] = useState(!!authToken);  // 새로고침 뒤 저장된 토큰으로 로그인 복원 중
 
     const endSession = (message = "") => {
-        authToken = null;
+        setToken(null);
         setUser(null); setRoom(null); setLoginMsg(message);
     };
     onExpired = endSession;
+
+    const logout = (message = "") => {
+        fetch("/api/logout", { method: "POST", headers: { Authorization: `Bearer ${authToken}` } }).catch(() => {});
+        endSession(message);
+    };
+
+    // 새로고침: 저장된 토큰이 아직 유효하면 로그인 화면 없이 이어 간다 (401이면 api가 로그인 화면으로 보낸다)
+    useEffect(() => {
+        if (!authToken) return;
+        api("/api/heartbeat", { method: "POST" })
+            .then(r => r.json()).then(d => setUser({ name: d.name, role: d.role }))
+            .catch(() => {})
+            .finally(() => setRestoring(false));
+    }, []);
+
+    // 로그인해 있는 동안 1분마다 접속 중임을 알린다 (tools/db_users.sh는 3분 넘게 소식 없으면 접속 끊김으로 본다).
+    // 1시간 입력이 없으면 로그아웃. 회의 중에는 카메라로 참여하고 있으니 입력이 없어도 활동으로 본다
+    useEffect(() => {
+        if (!user) return;
+        const id = setInterval(() => {
+            if (!room && Date.now() - lastInput > IDLE_MS) return logout("1시간 동안 활동이 없어 로그아웃되었습니다.");
+            api("/api/heartbeat", { method: "POST" }).catch(() => {});
+        }, 60_000);
+        return () => clearInterval(id);
+    }, [user, room]);
 
     // 카메라를 먼저 연다. 실패하면 원인을 담은 문구를 돌려줘 홈 화면에 보여 준다
     const enterRoom = async (code) => {
@@ -630,16 +664,12 @@ function App() {
         }
     };
 
-    const logout = () => {
-        fetch("/api/logout", { method: "POST", headers: { Authorization: `Bearer ${authToken}` } }).catch(() => {});
-        endSession();
-    };
-
+    if (restoring) return null;
     if (!user) return html`<${Login} message=${loginMsg} onLogin=${u => { setUser(u); setScreen("lobby"); setLoginMsg(""); }} />`;
     if (room) return html`<${Room} key=${room.code} code=${room.code} stream=${room.stream} user=${user}
         onLeave=${() => { setRoom(null); setScreen("lobby"); }} />`;
     return html`
-        <${Header} user=${user} screen=${screen} go=${setScreen} onLogout=${logout} />
+        <${Header} user=${user} screen=${screen} go=${setScreen} onLogout=${() => logout()} />
         ${screen === "mypage" ? html`<${MyPage} user=${user} />` : html`<${Lobby} user=${user} onEnter=${enterRoom} />`}`;
 }
 

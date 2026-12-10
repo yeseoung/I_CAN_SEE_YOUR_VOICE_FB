@@ -202,6 +202,11 @@ async def lifespan(app: FastAPI):
     for version in MODELS:
         interpreters[version] = initialize_model(version)
 
+    # 실시간 연결(rooms)은 재시작하면 사라지므로, DB에 열린 채 남은 회의와 참가 기록을 닫는다
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE meeting_participants SET left_at = NOW() WHERE left_at IS NULL"))
+        conn.execute(text("UPDATE meetings SET ended_at = NOW() WHERE ended_at IS NULL"))
+
     yield
 
     interpreters.clear()
@@ -243,38 +248,40 @@ async def recognition():
 
 # --- DB 로그인 세션 / 회의 관리 ---
 
-# 회의 코드 -> 개설자 이름
-meetings: dict[str, str] = {}
-
+# 회의 기록은 DB(meetings, meeting_participants), 실시간 연결만 메모리에 둔다.
 # 회의 코드 -> {peerId: {"ws": WebSocket, "name": str}}
 rooms: dict[str, dict[str, dict]] = {}
 
 
-def get_session_user(token: str | None) -> str | None:
-    """토큰을 이용해 DB에서 로그인 사용자를 확인한다."""
+def get_session_user(token: str | None):
+    """토큰을 이용해 DB에서 로그인 사용자를 확인한다. 있으면 (user_id, display_name) 행, 없으면 None."""
     if not token:
         return None
 
     # 원본 토큰 대신 SHA-256 해시값으로 DB 조회
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
 
-    with engine.connect() as conn:
+    # 확인하면서 마지막 활동 시각도 갱신한다 (tools/db_users.sh가 접속 중인 사용자를 고를 때 쓴다)
+    with engine.begin() as conn:
         row = conn.execute(
             text("""
-                SELECT u.display_name
-                FROM user_sessions AS s
-                JOIN users AS u ON s.user_id = u.user_id
-                WHERE s.token_hash = :token_hash
+                UPDATE user_sessions AS s
+                SET last_activity_at = NOW()
+                FROM users AS u
+                WHERE s.user_id = u.user_id
+                  AND s.token_hash = :token_hash
                   AND s.revoked_at IS NULL
                   AND s.expires_at > NOW()
+                  AND s.last_activity_at > NOW() - INTERVAL '1 hour'
+                RETURNING u.user_id, u.display_name
             """),
             {"token_hash": token_hash},
         ).first()
 
-    return row.display_name if row else None
+    return row
 
 
-def session_user(req: Request) -> str | None:
+def session_user(req: Request):
     """요청 헤더의 로그인 토큰으로 사용자를 확인한다."""
     authorization = req.headers.get("authorization", "")
     token = authorization.removeprefix("Bearer ").strip()
@@ -506,15 +513,46 @@ async def logout(req: Request):
     return {"ok": True}
 
 
+@app.post("/api/heartbeat")
+async def heartbeat(req: Request):
+    """로그인한 탭이 1분마다, 그리고 새로고침 직후 로그인 복원용으로 호출한다. session_user가 마지막 활동 시각을 갱신한다."""
+    user = session_user(req)
+    if user is None:
+        return unauthorized()
+    return {"ok": True, "name": user.display_name, "role": "user"}
+
 
 @app.post("/api/meetings")
 async def create_meeting(req: Request):
     host = session_user(req)
     if host is None:
         return unauthorized()
-    code = secrets.token_hex(3)  # 6자리 회의 코드
-    meetings[code] = host
-    return {"code": code, "host": host}
+    # 6자리 회의 코드. 진행 중인 회의와 겹치면(meetings_open_code) 다시 뽑는다
+    for _ in range(5):
+        code = secrets.token_hex(3)
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("INSERT INTO meetings (meeting_id, code, host_user_id) VALUES (:id, :code, :host)"),
+                    {"id": uuid.uuid4(), "code": code, "host": host.user_id},
+                )
+            return {"code": code, "host": host.display_name}
+        except IntegrityError:
+            continue
+    return JSONResponse({"error": "회의를 개설할 수 없습니다."}, status_code=503)
+
+
+def open_meeting(code: str):
+    """진행 중인 회의를 DB에서 찾는다. (meeting_id, host) 행 또는 None."""
+    with engine.connect() as conn:
+        return conn.execute(
+            text("""
+                SELECT m.meeting_id, u.display_name AS host
+                FROM meetings AS m JOIN users AS u ON u.user_id = m.host_user_id
+                WHERE m.code = :code AND m.ended_at IS NULL
+            """),
+            {"code": code},
+        ).first()
 
 
 @app.get("/api/meetings")
@@ -522,14 +560,20 @@ async def list_meetings(req: Request):
     if session_user(req) is None:
         return unauthorized()
     # 개설된 회의 목록. rooms에 실시간 참가자가 있으면 '진행 중'으로 표시한다.
+    with engine.connect() as conn:
+        rows = conn.execute(text("""
+            SELECT m.code, u.display_name AS host
+            FROM meetings AS m JOIN users AS u ON u.user_id = m.host_user_id
+            WHERE m.ended_at IS NULL
+        """)).all()
     items = [
         {
-            "code": code,
-            "host": host,
-            "participants": len(rooms.get(code, {})),
-            "live": len(rooms.get(code, {})) > 0,
+            "code": r.code,
+            "host": r.host,
+            "participants": len(rooms.get(r.code, {})),
+            "live": len(rooms.get(r.code, {})) > 0,
         }
-        for code, host in meetings.items()
+        for r in rows
     ]
     items.sort(key=lambda m: (not m["live"], -m["participants"]))
     return {"meetings": items}
@@ -539,8 +583,9 @@ async def list_meetings(req: Request):
 async def get_meeting(code: str, req: Request):
     if session_user(req) is None:
         return unauthorized()
-    if code in meetings:
-        return {"exists": True, "host": meetings[code]}
+    meeting = open_meeting(code)
+    if meeting:
+        return {"exists": True, "host": meeting.host}
     return JSONResponse({"exists": False}, status_code=404)
 
 
@@ -559,12 +604,20 @@ async def room_ws(websocket: WebSocket, code: str):
     """WebRTC 시그널링 중계 + 참가/이탈 알림 + 수어 자막 중계."""
     # DB 세션을 이용해 WebSocket 사용자 인증
     token = websocket.query_params.get("token", "")
-    name = get_session_user(token)
-    if name is None or code not in meetings:
+    user = get_session_user(token)
+    meeting = open_meeting(code)
+    if user is None or meeting is None:
         await websocket.close(code=1008)
         return
+    name = user.display_name
 
     await websocket.accept()
+
+    with engine.begin() as conn:
+        participant_id = conn.execute(
+            text("INSERT INTO meeting_participants (meeting_id, user_id) VALUES (:m, :u) RETURNING participant_id"),
+            {"m": meeting.meeting_id, "u": user.user_id},
+        ).scalar_one()
 
     peer_id = secrets.token_hex(4)
     room = rooms.setdefault(code, {})
@@ -612,8 +665,14 @@ async def room_ws(websocket: WebSocket, code: str):
 
     finally:
         room.pop(peer_id, None)
-        if not room:
+        empty = not room
+        if empty:
             rooms.pop(code, None)
+        # 참가 기록을 닫고, 마지막 사람이 나가면 회의도 끝낸다
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE meeting_participants SET left_at = NOW() WHERE participant_id = :p"), {"p": participant_id})
+            if empty:
+                conn.execute(text("UPDATE meetings SET ended_at = NOW() WHERE meeting_id = :m"), {"m": meeting.meeting_id})
         # 화상통화 이탈을 다른 참가자에게 알린다
         await room_broadcast(code, {"type": "peer-left", "peerId": peer_id})
 

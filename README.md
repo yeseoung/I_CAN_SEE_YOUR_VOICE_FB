@@ -50,7 +50,7 @@ Each browser tab keeps its own login session, so two tabs can be signed in as di
 2. In tab 2, sign in as `admin2`, enter the code and click **참여** (join).
 3. Allow camera and microphone in both tabs. Each tab shows both videos. Fingerspelling captions appear under the signer's video in both tabs. Put the two tabs in separate windows side by side: Chrome slows down timers in a hidden tab, so recognition in a background tab almost stops.
 
-Refreshing a tab signs it out.
+Refreshing a tab keeps you signed in. You are signed out when you click 로그아웃 or after 1 hour without mouse, keyboard or touch input (time in a meeting counts as activity). Closing a tab signs that tab out; the server ends a session after 1 hour without contact.
 
 Stop the server with `Ctrl+C`.
 
