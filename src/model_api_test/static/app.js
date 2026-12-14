@@ -272,7 +272,8 @@ function Header({ user, screen, go, onLogout }) {
     <header class="appbar">
         <div class="appbar-inner">
             <button class="wordmark wordmark-btn" onClick=${() => go("lobby")}>SORI</button>
-            <nav class="topnav">${nav("lobby", "홈")}${nav("mypage", "마이페이지")}</nav>
+            <nav class="topnav">${nav("lobby", "홈")}${nav("mypage", "마이페이지")}
+                ${user.role === "admin" && html`<a class="navlink" href="/admin">관리자</a>`}</nav>
             <div class="userchip">
                 <span class="avatar" aria-hidden="true">${initial(user.name)}</span>
                 <span class="uname">${user.name}</span>

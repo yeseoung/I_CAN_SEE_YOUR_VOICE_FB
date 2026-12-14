@@ -23,6 +23,8 @@ uv sync
 uv run uvicorn model_api_test.main:app --app-dir src --reload
 ```
 
+Or run `./tools/run_server.sh`: it starts PostgreSQL if needed, runs the server with the KERNIX runtime (TFLite on Intel Macs, or `MODEL_RUNTIME=tflite`), and shows the database state (signed-in users, open meetings) and the server log on one screen, refreshed every 2 seconds. Ctrl+C stops the server. The log is kept in `logs/server.log`.
+
 Wait for `Application startup complete.` (loading the models takes a few seconds), then open:
 
 | URL | Page |
@@ -40,7 +42,7 @@ Demo accounts:
 | `bob` | `1234` | user |
 | `demo` | `demo` | user |
 
-The admin role is only a label on the My Page screen for now. It grants no extra permissions.
+Accounts listed under `[admin] emails` in `config.toml` are admins: they see a **관리자** link in the top bar that opens the admin page (`/admin`).
 
 ### Testing a 1:1 call on one computer
 
@@ -107,9 +109,24 @@ uv run python tests/webcam_compare.py [camera index or video file]
 
 ## Configuration
 
+`config.toml` in the repository root holds the server settings. An environment variable with the same meaning wins over it. Database credentials stay in `.env`.
+
+| `config.toml` key | Default | Meaning |
+|---|---|---|
+| `server.name` | `SORI` | Title of the admin page |
+| `server.host`, `server.port` | `127.0.0.1`, `8000` | Address `tools/run_server.sh` listens on (`HOST`, `PORT` override) |
+| `server.model_runtime` | `tflite` | `kernix` or `tflite` (`MODEL_RUNTIME` overrides). If KERNIX can't run (not Apple Silicon, or no built library), the server falls back to TFLite and says so in the log |
+| `models.load` | `["v2.1", "asl"]` | Models loaded at startup (any of `v1`, `v2`, `v2.1`, `asl`). An unknown name stops the server with an error |
+| `admin.emails` | none | Accounts that can open the admin page |
+| `admin.refresh_seconds` | `2` | Admin page refresh interval |
+
+### Admin page
+
+`/admin` shows, refreshed every `admin.refresh_seconds`: HTTP requests and sign-recognition frames per second over the last 5 minutes, requests per API route, each AI model's file, input shape, inference count and time, PostgreSQL status (response time, size, connections), signed-in users, open meetings, and server process info. Only accounts in `admin.emails` can load the data; others get "관리자 계정이 아닙니다". Traffic and model counters live in memory and restart from zero with the server; the page's own polling is not counted.
+
 | Environment variable | Default | Meaning |
 |---|---|---|
-| `MODEL_RUNTIME` | `tflite` | `tflite` or `kernix` |
+| `MODEL_RUNTIME` | from `config.toml` | `tflite` or `kernix` |
 | `KERNIX_ROOT` | `../../KERNIX` (relative to the repo root) | Path to a KERNIX checkout (KERNIX mode only) |
 | `KNX_PATH` | `src/model_api_test/models/multi_hand_gesture_classifier_old.knx` | Model file for KERNIX mode |
 
@@ -119,7 +136,7 @@ In a meeting, the call toolbar offers one model, **V2**. Press **Tab** (or click
 
 The ASL model (`models/asl_classifier.{tflite,knx}`) comes from the training project's `models/asl` (2026-12-10). It uses the same hand choice, 75 features and confirmation rule (3 times with confidence ≥ 0.8) as v2, but takes a single frame instead of 10, because it was trained on photos. `tests/test_asl.py` runs that project's recorded ASL clips through the server.
 
-The server still accepts `v1`, `v2` and `v2.1` on `/ws/sign?model=`. The single-user demo (`/recognition`) always uses v1. All models are loaded at startup and run on the same `MODEL_RUNTIME`. Letters are confirmed with the same rule as the training project's local webcam test (`webcam_test_model_1.py`, `LetterStabilizer`): predictions below the threshold are skipped, and a letter is confirmed when the last 3 recorded predictions are that letter. Holding the same letter confirms it only once. The thresholds are in `MODELS` in `src/model_api_test/main.py`; `tests/test_confirm.py` checks the rule against that project's code.
+Only the models in `config.toml` `[models] load` (default `v2.1` and `asl`) are loaded at startup, all on the same `MODEL_RUNTIME`; `/ws/sign?model=` refuses any other. The v1 and v2 files stay in `models/` and can be loaded again by adding them to that list. The single-user demo (`/recognition`) uses v2.1. Letters are confirmed with the same rule as the training project's local webcam test (`webcam_test_model_1.py`, `LetterStabilizer`): predictions below the threshold are skipped, and a letter is confirmed when the last 3 recorded predictions are that letter. Holding the same letter confirms it only once. The thresholds are in `MODELS` in `src/model_api_test/main.py`; `tests/test_confirm.py` checks the rule against that project's code.
 
 | | v1 (default) | v2 / v2.1 |
 |---|---|---|
