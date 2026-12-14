@@ -9,15 +9,20 @@ if (location.search.includes("selftest")) selftest();
 
 // ---------- 공통 ----------
 const SPACE_MS = 1500;  // 손을 이만큼 내리고 있으면 띄어쓰기
+const CAPTION_IDLE_MS = 3000;  // 자막에 새 글자가 이만큼 없으면 흐려지기 시작한다
+const CAPTION_FADE_MS = 1000;  // 흐려져 사라지는 시간 (app.html .caption.fading의 transition과 같게)
+const ESC_TWICE_MS = 500;      // Esc를 이 시간 안에 두 번 누르면 내 자막 지우기
 const RTC_CONFIG = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
-const actionsRe = /^[ㄱ-ㅎㅏ-ㅣ]$/;  // 자모 한 글자만 자막에 추가
-const MODELS = [["v1", "v1 (기존)"], ["v2", "v2 (11/17)"], ["v2.1", "v2.1 (11/19)"]];
+const actionsRe = /^[ㄱ-ㅎㅏ-ㅣA-Z]$/;  // 자모 또는 영어 대문자 한 글자만 자막에 추가
+const MODELS = [["v2", "V2"]];
+// V2는 Tab으로 한글/영어를 바꾼다: 한글은 서버의 v2.1(가장 최근 v2 가중치), 영어는 asl(ASL 알파벳)
+const V2_SERVER_MODEL = { ko: "v2.1", en: "asl" };
 const wsBase = () => `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`;
 
 const prefs = {
     get signDefault() { return localStorage.getItem("pref.signDefault") !== "0"; },
     set signDefault(on) { localStorage.setItem("pref.signDefault", on ? "1" : "0"); },
-    get model() { const m = localStorage.getItem("pref.signModel"); return ["v2", "v2.1"].includes(m) ? m : "v1"; },
+    get model() { const m = localStorage.getItem("pref.signModel"); return MODELS.some(([v]) => v === m) ? m : MODELS[0][0]; },
     set model(m) { localStorage.setItem("pref.signModel", m); },
 };
 
@@ -186,7 +191,7 @@ function Login({ message, onLogin }) {
 
     // 소셜 로그인은 UI만 — 기능은 추후 연결
     const social = (provider) =>
-        setMsg({ text: `${provider} 로그인은 준비 중이에요. 체험 계정으로 로그인해 주세요.`, info: true });
+        setMsg({ text: `${provider} 로그인은 준비 중이에요. 다른 계정으로 로그인해 주세요.`, info: true });
 
     return html`
     <main class="login">
@@ -366,7 +371,7 @@ function Lobby({ user, onEnter }) {
 function MyPage({ user }) {
     const [signDefault, setSignDefault] = useState(prefs.signDefault);
     const toggle = (e) => { prefs.signDefault = e.target.checked; setSignDefault(e.target.checked); };
-    const kind = user.role === "admin" ? "관리자 계정" : "체험 계정";
+    const kind = user.role === "admin" ? "관리자 계정" : "사용자 계정";
     return html`
     <main class="page page-narrow">
         <h1 class="page-title">마이페이지</h1>
@@ -407,9 +412,19 @@ function Tile({ name, stream, local, caption, videoRef }) {
     </figure>`;
 }
 
-function Caption({ text, composing, live }) {
+// 새 글자 없이 CAPTION_IDLE_MS가 지나면 흐려지고, 다 사라지면 onFaded를 부른다 (내 자막은 그때 내용을 지운다)
+function Caption({ text, composing = "", live, onFaded }) {
+    const [fading, setFading] = useState(false);
+    const shown = (text + composing).trimEnd();  // 손을 내려 생긴 띄어쓰기는 새 입력으로 보지 않는다
+    useEffect(() => {
+        setFading(false);
+        if (!shown) return;
+        const fade = setTimeout(() => setFading(true), CAPTION_IDLE_MS);
+        const gone = setTimeout(() => onFaded?.(), CAPTION_IDLE_MS + CAPTION_FADE_MS);
+        return () => { clearTimeout(fade); clearTimeout(gone); };
+    }, [shown]);
     if (!text && !composing) return null;
-    return html`<p class="caption" aria-live=${live ? "polite" : null}>${text}${composing && html`<span class="composing">${composing}</span>`}</p>`;
+    return html`<p class=${"caption" + (fading ? " fading" : "")} aria-live=${live ? "polite" : null}>${text}${composing && html`<span class="composing">${composing}</span>`}</p>`;
 }
 
 function Room({ code, stream, user, onLeave }) {
@@ -418,6 +433,8 @@ function Room({ code, stream, user, onLeave }) {
     const [own, setOwn] = useState(["", ""]);        // 내 자막 [확정, 조합 중]
     const [signOn, setSignOn] = useState(prefs.signDefault);
     const [model, setModel] = useState(prefs.model);
+    const [lang, setLang] = useState("ko");          // V2의 한글(ko) / 영어(en)
+    const serverModel = model === "v2" ? V2_SERVER_MODEL[lang] : model;
     const [copied, setCopied] = useState(false);
     const localVideo = useRef(null);
     const roomSocket = useRef(null);
@@ -527,7 +544,7 @@ function Room({ code, stream, user, onLeave }) {
             busy = false;
         };
         const start = () => {
-            ws = new WebSocket(`${wsBase()}/ws/sign?model=${model}`);
+            ws = new WebSocket(`${wsBase()}/ws/sign?model=${serverModel}`);
             ws.onmessage = (event) => {
                 busy = false;
                 const data = JSON.parse(event.data);
@@ -558,13 +575,37 @@ function Room({ code, stream, user, onLeave }) {
         };
         start();
         return () => { done = true; clearTimeout(retry); stop(); };
-    }, [signOn, model]);
+    }, [signOn, serverModel]);
+
+    // V2: Tab으로 한글/영어 전환. Shift+Tab은 그대로 포커스 이동, 입력칸·선택칸 안에서는 원래 Tab 동작
+    useEffect(() => {
+        if (model !== "v2") return;
+        const onKey = (e) => {
+            if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, select, textarea")) return;
+            e.preventDefault();
+            setLang(l => l === "ko" ? "en" : "ko");
+        };
+        addEventListener("keydown", onKey);
+        return () => removeEventListener("keydown", onKey);
+    }, [model]);
 
     const toggleSign = () => {
         if (signOn) { composer.current.reset(); publishCaption(); }
         setSignOn(!signOn);
     };
     const clearCaption = () => { composer.current.reset(); publishCaption(); };
+
+    // Esc 두 번으로 내 자막 지우기
+    useEffect(() => {
+        let last = -Infinity;
+        const onKey = (e) => {
+            if (e.key !== "Escape" || e.repeat) return;
+            const now = performance.now();
+            if (now - last < ESC_TWICE_MS) { clearCaption(); last = -Infinity; } else last = now;
+        };
+        addEventListener("keydown", onKey);
+        return () => removeEventListener("keydown", onKey);
+    }, []);
     const changeModel = (e) => { prefs.model = e.target.value; setModel(e.target.value); };
     const copyCode = async () => {
         try { await navigator.clipboard.writeText(code); } catch (e) { return; }
@@ -591,7 +632,7 @@ function Room({ code, stream, user, onLeave }) {
                 <${Tile} key=${p.id} name=${p.name} stream=${p.stream}
                     caption=${html`<${Caption} text=${captions[p.id] || ""} live />`} />`)}
             <${Tile} key="local" local name=${`${user.name} (나)`} stream=${stream} videoRef=${localVideo}
-                caption=${html`<${Caption} text=${own[0]} composing=${own[1]} />`} />
+                caption=${html`<${Caption} text=${own[0]} composing=${own[1]} onFaded=${clearCaption} />`} />
             ${solo && html`<p class="waiting">상대가 들어오기를 기다리는 중이에요. 회의 코드 <b>${code}</b>를 공유하세요.</p>`}
         </section>
 
@@ -605,7 +646,11 @@ function Room({ code, stream, user, onLeave }) {
                     ${MODELS.map(([v, label]) => html`<option key=${v} value=${v}>${label}</option>`)}
                 </select>
             </label>
-            <button class="pill" onClick=${clearCaption}>자막 지우기</button>
+            ${model === "v2" && html`
+                <button class="pill" onClick=${() => setLang(l => l === "ko" ? "en" : "ko")} title="Tab 키로도 바꿀 수 있어요"
+                    aria-label=${`인식 언어: ${lang === "ko" ? "한글" : "영어"}. 누르면 전환`}>
+                    ${lang === "ko" ? "한글" : "영어(ASL)"} <kbd>Tab</kbd>
+                </button>`}
             <button class="pill pill-leave" onClick=${onLeave}>나가기</button>
         </footer>
     </main>`;

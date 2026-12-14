@@ -113,9 +113,13 @@ uv run python tests/webcam_compare.py [camera index or video file]
 | `KERNIX_ROOT` | `../../KERNIX` (relative to the repo root) | Path to a KERNIX checkout (KERNIX mode only) |
 | `KNX_PATH` | `src/model_api_test/models/multi_hand_gesture_classifier_old.knx` | Model file for KERNIX mode |
 
-### Choosing the fingerspelling model (v1 / v2 / v2.1)
+### Choosing the fingerspelling model (v1 / v2 / v2.1 / ASL)
 
-In a meeting, each user picks the model in the call toolbar, next to the caption toggle. Switching during a call reconnects recognition with the new model, and the choice is saved in the browser. The single-user demo (`/recognition`) always uses v1. All models are loaded at startup and run on the same `MODEL_RUNTIME`. Letters are confirmed with the same rule as the training project's local webcam test (`webcam_test_model_1.py`, `LetterStabilizer`): predictions below the threshold are skipped, and a letter is confirmed when the last 3 recorded predictions are that letter. Holding the same letter confirms it only once. The thresholds are in `MODELS` in `src/model_api_test/main.py`; `tests/test_confirm.py` checks the rule against that project's code.
+In a meeting, the call toolbar offers one model, **V2**. Press **Tab** (or click the language button next to it) to switch between Korean (server model `v2.1`) and English ASL letters A–Z (server model `asl`). Shift+Tab still moves keyboard focus, and Tab works normally inside text fields and menus. Switching reconnects recognition with the other model. A caption fades out after 3 seconds without a new letter and is then cleared; press **Esc twice** quickly to clear your caption right away. English letters are added to the caption as typed, and any Korean syllable being composed is finished first.
+
+The ASL model (`models/asl_classifier.{tflite,knx}`) comes from the training project's `models/asl` (2026-12-10). It uses the same hand choice, 75 features and confirmation rule (3 times with confidence ≥ 0.8) as v2, but takes a single frame instead of 10, because it was trained on photos. `tests/test_asl.py` runs that project's recorded ASL clips through the server.
+
+The server still accepts `v1`, `v2` and `v2.1` on `/ws/sign?model=`. The single-user demo (`/recognition`) always uses v1. All models are loaded at startup and run on the same `MODEL_RUNTIME`. Letters are confirmed with the same rule as the training project's local webcam test (`webcam_test_model_1.py`, `LetterStabilizer`): predictions below the threshold are skipped, and a letter is confirmed when the last 3 recorded predictions are that letter. Holding the same letter confirms it only once. The thresholds are in `MODELS` in `src/model_api_test/main.py`; `tests/test_confirm.py` checks the rule against that project's code.
 
 | | v1 (default) | v2 / v2.1 |
 |---|---|---|

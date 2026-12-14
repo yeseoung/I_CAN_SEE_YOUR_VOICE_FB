@@ -56,6 +56,9 @@ MODELS = {
     "v1": {"conf": 0.9},
     "v2": {"conf": 0.8},
     "v2.1": {"conf": 0.8},
+    # 영어(ASL) 알파벳: 학습 프로젝트 models/asl (2026-12-10). 한글 v2와 같은 손 고르기·75차원 특징·확정 규칙.
+    # 학습 데이터가 사진이라 입력은 프레임 1개다
+    "asl": {"conf": 0.8, "classes": [chr(c) for c in range(ord("A"), ord("Z") + 1)], "frames": 1},
 }
 REPEAT = 3
 
@@ -64,6 +67,8 @@ def model_path(version):
     """버전과 런타임에 맞는 모델 파일. v1은 MODEL_PATH / KNX_PATH 설정을 따른다."""
 
     kernix = MODEL_RUNTIME == "kernix"
+    if version == "asl":
+        return BASE_DIR / "models" / ("asl_classifier." + ("knx" if kernix else "tflite"))
     if version.startswith("v2"):
         return BASE_DIR / "models" / (f"multi_hand_gesture_classifier_{version.replace('.', '_')}." + ("knx" if kernix else "tflite"))
     return KNX_PATH if kernix else MODEL_PATH
@@ -137,20 +142,20 @@ def parse_size(msg):
 
 
 def pick_hand(right, left, version):
-    """→ (지문자 손, 왼손이라 반전할지). v1: 오른손 우선. v2·v2.1: 두 손이 보이면 손목이 더 높은 손(v2 학습 규칙)"""
+    """→ (지문자 손, 왼손이라 반전할지). v1: 오른손 우선. v2·v2.1·asl: 두 손이 보이면 손목이 더 높은 손(v2 학습 규칙)"""
 
-    if right is None or (version.startswith("v2") and left is not None and left[0, 1] < right[0, 1]):
+    if right is None or (version != "v1" and left is not None and left[0, 1] < right[0, 1]):
         return left, left is not None
 
     return right, False
 
 
 def process_hand_landmarks(joint, mirror=False, version="v1", w=1.0, h=1.0):
-    """손 랜드마크 (21, 2) → 모델 입력 특징. v1: 55차원, v2·v2.1: 55 + 뼈 길이 비율 20 = 75차원"""
+    """손 랜드마크 (21, 2) → 모델 입력 특징. v1: 55차원, v2·v2.1·asl: 55 + 뼈 길이 비율 20 = 75차원"""
 
     joint = joint.copy()
 
-    if version.startswith("v2"):
+    if version != "v1":
         # v2는 반전하지 않은 원본 프레임의 픽셀 좌표로 학습했다. 받은 좌표는 반전 프레임 기준이라 되돌린다
         joint[:, 0] = 1.0 - joint[:, 0]
         joint *= np.array([w, h], dtype=np.float32)
@@ -163,7 +168,7 @@ def process_hand_landmarks(joint, mirror=False, version="v1", w=1.0, h=1.0):
 
     features = [vector.flatten(), angle_label.flatten()]
 
-    if version.startswith("v2"):
+    if version != "v1":
         features.append(Bone_Length_Ratio(joint))
 
     return np.concatenate(features).astype(np.float32)
@@ -693,7 +698,9 @@ def process_hands(msg: dict, state: dict) -> dict:
         raise ValueError("메시지는 {\"right\", \"left\"} 객체여야 합니다.")
 
     version = state["version"]
-    w, h = parse_size(msg) if version.startswith("v2") else (1.0, 1.0)
+    w, h = parse_size(msg) if version != "v1" else (1.0, 1.0)
+    frames = MODELS[version].get("frames", seq_length)
+    classes = MODELS[version].get("classes", actions)
 
     right_hand_lmList, mirror = pick_hand(
         parse_hand(msg.get("right")),
@@ -720,11 +727,11 @@ def process_hands(msg: dict, state: dict) -> dict:
 
     state["seq"].append(d)
 
-    if len(state["seq"]) > seq_length:
-        state["seq"] = state["seq"][-seq_length:]
+    if len(state["seq"]) > frames:
+        state["seq"] = state["seq"][-frames:]
 
     # 충분한 프레임이 모이지 않았으면 대기
-    if len(state["seq"]) < seq_length:
+    if len(state["seq"]) < frames:
         return {
             "detected": True,
             "action": state["current_action"],
@@ -734,7 +741,7 @@ def process_hands(msg: dict, state: dict) -> dict:
             "frames_collected": len(state["seq"]),
         }
 
-    # 모델 입력 shape: [1, 10, 특징 수]
+    # 모델 입력 shape: [1, 프레임 수(10, asl은 1), 특징 수]
     input_data = np.expand_dims(
         np.asarray(state["seq"], dtype=np.float32),
         axis=0,
@@ -751,7 +758,7 @@ def process_hands(msg: dict, state: dict) -> dict:
     stable, new = False, None
 
     if conf >= MODELS[version]["conf"]:
-        letter = actions[i_pred]
+        letter = classes[i_pred]
         state["history"] = (state["history"] + [letter])[-REPEAT:]
         stable = len(state["history"]) == REPEAT and len(set(state["history"])) == 1
 
@@ -776,7 +783,7 @@ def process_hands(msg: dict, state: dict) -> dict:
 
 @app.websocket("/ws/sign")
 async def sign_recognition(websocket: WebSocket):
-    # 사용할 지문자 모델은 접속 주소로 고른다: /ws/sign?model=v2 또는 v2.1 (기본 v1)
+    # 사용할 지문자 모델은 접속 주소로 고른다: /ws/sign?model=v2, v2.1, asl (기본 v1)
     version = websocket.query_params.get("model", "v1")
     if version not in MODELS:
         await websocket.close(code=1008)
