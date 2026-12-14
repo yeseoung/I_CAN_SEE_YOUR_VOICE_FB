@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SORI 관리자</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+    /* 색과 글꼴은 app.html과 같다 */
+    :root {
+        color-scheme: light;
+        --paper: #F1F2EE; --surface: #FFFFFF; --ink: #17191C; --ink-2: #5F656C; --line: #DCDED8;
+        --good: #1E9E63; --critical: #D93B30; --warning: #B7791F;
+        --series-1: #257de0;  /* 그래프 선 (dataviz 기본 팔레트 1번) */
+        --font: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font); font-size: 14px; line-height: 1.5;
+           -webkit-font-smoothing: antialiased; font-feature-settings: "tnum"; }
+    button, input { font: inherit; color: inherit; }
+    a { color: inherit; }
+    .bar { position: sticky; top: 0; z-index: 2; background: var(--ink); color: #fff; }
+    .bar-inner { max-width: 1280px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+    .bar h1 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
+    .bar .server-name { color: #B9BEC4; font-weight: 600; }
+    .bar .spacer { flex: 1; }
+    .bar .meta { color: #B9BEC4; font-size: 13px; }
+    .bar a, .bar button.link { color: #fff; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; font-size: 13px; }
+    .state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; }
+    .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .state.good { color: #6FD3A1; } .state.critical { color: #FF8A80; }
+
+    main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 48px; display: grid; gap: 16px; }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+    .panel h2 { margin: 0 0 12px; font-size: 15px; font-weight: 800; }
+    .panel h2 small { font-weight: 500; color: var(--ink-2); margin-left: 6px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+    .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+    .kpi .label { color: var(--ink-2); font-size: 13px; font-weight: 600; }
+    .kpi .value { font-size: 30px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; margin-top: 4px; }
+    .kpi .value small { font-size: 14px; font-weight: 600; color: var(--ink-2); margin-left: 3px; }
+    .kpi .sub { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+
+    .chart { position: relative; }
+    .chart svg { display: block; width: 100%; height: 180px; overflow: visible; touch-action: none; }
+    .chart .grid line { stroke: var(--line); stroke-width: 1; }
+    .chart .axis text { fill: var(--ink-2); font-size: 11px; }
+    .chart .series { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .chart .cross line { stroke: var(--ink-2); stroke-width: 1; }
+    .chart .cross circle { fill: var(--series-1); stroke: var(--surface); stroke-width: 2; }
+    .tip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; font-size: 12px; padding: 6px 9px; border-radius: 6px;
+           white-space: nowrap; transform: translate(-50%, -100%); margin-top: -10px; }
+    details { margin-top: 8px; color: var(--ink-2); font-size: 13px; }
+    details table { margin-top: 6px; }
+
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--ink-2); font-size: 12px; font-weight: 700; }
+    td.num, th.num { text-align: right; }
+    tr:last-child td { border-bottom: 0; }
+    .empty { color: var(--ink-2); padding: 8px 0; }
+    .tag { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; font-size: 13px; }
+    .tag.good { color: var(--good); } .tag.critical { color: var(--critical); } .tag.warning { color: var(--warning); }
+    dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+    dl.kv dt { color: var(--ink-2); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
+
+    .login { max-width: 360px; margin: 64px auto; }
+    .login form { display: grid; gap: 12px; }
+    .login label { display: grid; gap: 4px; font-weight: 600; }
+    .login input { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+    .login button { padding: 11px; border: 0; border-radius: 8px; background: var(--ink); color: #fff; font-weight: 700; cursor: pointer; }
+    .msg { color: var(--critical); min-height: 1.5em; margin: 0; }
+    [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header class="bar">
+    <div class="bar-inner">
+        <h1>SORI 관리자</h1>
+        <span class="server-name" id="server-name"></span>
+        <span class="state" id="state" hidden></span>
+        <span class="spacer"></span>
+        <span class="meta" id="updated"></span>
+        <a href="/">앱으로</a>
+        <button class="link" id="logout" hidden>로그아웃</button>
+    </div>
+</header>
+
+<section class="login panel" id="login" hidden>
+    <h2>관리자 로그인</h2>
+    <form id="login-form">
+        <label>아이디 또는 이메일<input name="email" autocomplete="username" required></label>
+        <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
+        <p class="msg" id="login-msg" role="alert"></p>
+        <button>로그인</button>
+    </form>
+</section>
+
+<main id="dash" hidden>
+    <section class="kpis" id="kpis" aria-label="주요 지표"></section>
+
+    <div class="grid-2">
+        <section class="panel"><h2>HTTP 요청 <small>초당, 최근 5분</small></h2><div class="chart" id="chart-req"></div></section>
+        <section class="panel"><h2>수어 인식 프레임 <small>초당, 최근 5분</small></h2><div class="chart" id="chart-frames"></div></section>
+    </div>
+
+    <section class="panel"><h2>AI 모델 <small id="runtime-note"></small></h2><div id="models"></div></section>
+
+    <div class="grid-2">
+        <section class="panel"><h2>PostgreSQL</h2><div id="db"></div></section>
+        <section class="panel"><h2>API 경로별 요청 <small>서버 시작 후 누적, 이 페이지의 조회는 제외</small></h2><div id="routes"></div></section>
+    </div>
+
+    <div class="grid-2">
+        <section class="panel"><h2>접속 중인 사용자 <small>3분 안에 활동</small></h2><div id="online"></div></section>
+        <section class="panel"><h2>진행 중인 회의</h2><div id="meetings"></div></section>
+    </div>
+
+    <section class="panel"><h2>서버</h2><div id="server"></div></section>
+</main>
+
+<script type="module">
+// 관리자 페이지: /api/admin/stats를 config.toml의 refresh_seconds마다 불러 다시 그린다.
+// 토큰은 앱과 같은 sessionStorage 키를 쓰므로, 같은 탭에서 앱 → /admin으로 오면 다시 로그인하지 않는다.
+const $ = (id) => document.getElementById(id);
+let token = sessionStorage.getItem("authToken");
+let timer = null, refreshMs = 2000;
+
+// DOM 만들기. 문자열은 모두 텍스트 노드로 넣는다 (이름·이메일은 사용자가 정한 값이라 HTML로 해석하면 안 된다)
+function h(tag, attrs = {}, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) if (v != null) k === "class" ? (e.className = v) : e.setAttribute(k, v);
+    for (const k of kids.flat()) if (k != null && k !== false) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+    return e;
+}
+function table(cols, rows, empty) {
+    if (!rows.length) return h("p", { class: "empty" }, empty);
+    return h("table", {},
+        h("thead", {}, h("tr", {}, cols.map(([label, num]) => h("th", { class: num ? "num" : null, scope: "col" }, label)))),
+        h("tbody", {}, rows.map(r => h("tr", {}, r.map((cell, i) => h("td", { class: cols[i][1] ? "num" : null }, cell))))));
+}
+const fmt = (n, digits = 0) => n == null ? "–" : Number(n).toLocaleString("ko-KR", { maximumFractionDigits: digits, minimumFractionDigits: digits });
+const clock = (t) => { const d = new Date(t); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, "0")).join(":"); };
+function ago(epochSec) {
+    if (!epochSec) return "사용 안 함";
+    const s = Math.max(0, Math.round(Date.now() / 1000 - epochSec));
+    return s < 60 ? `${s}초 전` : s < 3600 ? `${Math.floor(s / 60)}분 전` : `${Math.floor(s / 3600)}시간 전`;
+}
+function duration(sec) {
+    const d = Math.floor(sec / 86400), hh = Math.floor(sec % 86400 / 3600), mm = Math.floor(sec % 3600 / 60), ss = sec % 60;
+    return [d && `${d}일`, (d || hh) && `${hh}시간`, `${mm}분`, !d && `${ss}초`].filter(Boolean).join(" ");
+}
+const tag = (kind, text) => h("span", { class: `tag ${kind}` }, h("span", { "aria-hidden": "true" }, kind === "good" ? "●" : kind === "critical" ? "✕" : "▲"), text);
+
+// ---------- 그래프: 한 계열 선 그래프 + 십자선 툴팁 ----------
+function niceMax(v) {
+    const p = 10 ** Math.floor(Math.log10(v));
+    return [1, 2, 5, 10].map(m => m * p).find(m => m >= v);
+}
+const SVG = "http://www.w3.org/2000/svg";
+function lineChart(box, series, unit) {
+    // series: [[epoch초, 값], ...] (1초 간격)
+    const W = box.clientWidth || 600, H = 180, L = 40, R = 10, T = 10, B = 22;
+    const max = niceMax(Math.max(1, ...series.map(p => p[1])));
+    const x = (i) => L + i / Math.max(1, series.length - 1) * (W - L - R);
+    const y = (v) => T + (1 - v / max) * (H - T - B);
+    const avg = series.length ? series.reduce((a, p) => a + p[1], 0) / series.length : 0;
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", `최근 5분 ${unit}: 최대 ${fmt(Math.max(0, ...series.map(p => p[1])))}, 평균 ${fmt(avg, 1)}. 아래 표로 보기에서 값을 볼 수 있습니다.`);
+    const ticks = [0, max / 2, max];
+    svg.innerHTML = `
+        <g class="grid">${ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/>`).join("")}</g>
+        <g class="axis">
+            ${ticks.map(t => `<text x="${L - 6}" y="${y(t) + 4}" text-anchor="end">${fmt(t, t % 1 ? 1 : 0)}</text>`).join("")}
+            <text x="${L}" y="${H - 4}">5분 전</text><text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">2분 30초 전</text>
+            <text x="${W - R}" y="${H - 4}" text-anchor="end">지금</text>
+        </g>
+        <path class="series" d="${series.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[1]).toFixed(1)}`).join("")}"/>
+        <g class="cross" visibility="hidden"><line y1="${T}" y2="${H - B}"/><circle r="4"/></g>`;
+    const cross = svg.querySelector(".cross"), tip = h("div", { class: "tip", hidden: "" });
+    const show = (px) => {
+        if (!series.length) return hide();
+        // 그래프 여백에 있어도 가장 가까운 점에 붙인다
+        const i = Math.min(series.length - 1, Math.max(0, Math.round((px - L) / (W - L - R) * (series.length - 1))));
+        const [t, v] = series[i];
+        cross.setAttribute("visibility", "visible");
+        cross.querySelector("line").setAttribute("x1", x(i)); cross.querySelector("line").setAttribute("x2", x(i));
+        cross.querySelector("circle").setAttribute("cx", x(i)); cross.querySelector("circle").setAttribute("cy", y(v));
+        tip.hidden = false; tip.textContent = `${clock(t * 1000)} · ${fmt(v)} ${unit}`;
+        // 툴팁이 패널 밖으로 나가지 않게, 양 끝 근처에서는 점의 안쪽으로 붙인다
+        const at = x(i) / W;
+        tip.style.left = `${at * 100}%`; tip.style.top = `${y(v)}px`;
+        tip.style.transform = `translate(${at > .8 ? "-100%" : at < .2 ? "0" : "-50%"}, -100%)`;
+        box.dataset.hover = px;
+    };
+    const hide = () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; delete box.dataset.hover; };
+    svg.addEventListener("pointermove", (e) => show((e.clientX - svg.getBoundingClientRect().left) / svg.getBoundingClientRect().width * W));
+    svg.addEventListener("pointerleave", hide);
+    const hovering = box.dataset.hover;
+    // 표로 보기: 최근 30초 (열려 있던 상태는 다시 그려도 유지)
+    const wasOpen = box.querySelector("details")?.open;
+    const recent = series.slice(-30).reverse();
+    const details = h("details", wasOpen ? { open: "" } : {}, h("summary", {}, "최근 30초 표로 보기"),
+        table([["시각"], [unit, true]], recent.map(([t, v]) => [clock(t * 1000), fmt(v)]), "데이터 없음"));
+    box.replaceChildren(svg, tip, details);
+    if (hovering) show(Number(hovering));
+}
+
+// ---------- 화면 그리기 ----------
+function kpi(label, value, unit, sub) {
+    return h("div", { class: "kpi" }, h("div", { class: "label" }, label),
+        h("div", { class: "value" }, value, unit && h("small", {}, unit)), sub && h("div", { class: "sub" }, sub));
+}
+function render(d) {
+    const { server, traffic, models, db } = d;
+    $("server-name").textContent = server.name;
+    document.title = `SORI 관리자 · ${server.name}`;
+
+    const last10 = traffic.series.slice(-10);
+    const perSec = (k) => last10.reduce((a, p) => a + p[k], 0) / Math.max(1, last10.length);
+    const inferMs = models.filter(m => m.avg_ms != null);
+    $("kpis").replaceChildren(
+        kpi("HTTP 요청", fmt(perSec(1), 1), "/초", "최근 10초 평균"),
+        kpi("수어 인식", fmt(perSec(2), 1), "프레임/초", `인식 연결 ${fmt(traffic.sign_sockets)}개`),
+        kpi("접속 중인 사용자", db.ok ? fmt(db.online.length) : "–", "명", db.ok ? `회원 ${fmt(db.users)}명` : "DB 연결 안 됨"),
+        kpi("진행 중인 회의", db.ok ? fmt(db.open_meetings) : "–", "개", `실시간 연결 ${fmt(traffic.room_sockets)}명 · 오늘 ${db.ok ? fmt(db.meetings_today) : "–"}개`),
+        kpi("DB 응답", db.ok ? fmt(db.latency_ms, 1) : "–", "ms", db.ok ? `연결 ${fmt(db.connections)}개` : db.error),
+        kpi("평균 추론 시간", inferMs.length ? fmt(Math.max(...inferMs.map(m => m.avg_ms)), 2) : "–", "ms", "사용한 모델 중 가장 느린 것, 최근 200회"),
+    );
+
+    lineChart($("chart-req"), traffic.series.map(p => [p[0], p[1]]), "요청/초");
+    lineChart($("chart-frames"), traffic.series.map(p => [p[0], p[2]]), "프레임/초");
+
+    $("runtime-note").textContent = `런타임 ${server.runtime.toUpperCase()}`;
+    $("models").replaceChildren(table(
+        [["모델"], ["상태"], ["파일"], ["크기", true], ["입력", true], ["글자 수", true], ["확정 기준", true], ["추론 횟수", true], ["평균 ms", true], ["최대 ms", true], ["마지막 사용"]],
+        models.map(m => [
+            m.version === "asl" ? "asl (영어)" : m.version, m.loaded ? tag("good", "로드됨") : "올리지 않음",
+            m.file ?? "–", m.size_kb != null ? `${fmt(m.size_kb)} KB` : "–", m.input_shape ? m.input_shape.join("×") : "–",
+            fmt(m.classes), fmt(m.conf, 1), fmt(m.calls), fmt(m.avg_ms, 3), fmt(m.max_ms, 3), ago(m.last_used),
+        ]), "모델 없음"));
+
+    $("db").replaceChildren(db.ok
+        ? h("dl", { class: "kv" },
+            h("dt", {}, "상태"), h("dd", {}, tag("good", "연결됨")),
+            h("dt", {}, "버전"), h("dd", {}, `PostgreSQL ${db.version}`),
+            h("dt", {}, "응답 시간"), h("dd", {}, `${fmt(db.latency_ms, 1)} ms (이 조회 3개)`),
+            h("dt", {}, "DB 크기"), h("dd", {}, db.size),
+            h("dt", {}, "DB 연결"), h("dd", {}, `${fmt(db.connections)}개 (이 서버의 연결 풀: 사용 중 ${db.pool.in_use} · 대기 ${db.pool.idle}, 그 밖에 psql 등)`),
+            h("dt", {}, "회원"), h("dd", {}, `${fmt(db.users)}명`),
+            h("dt", {}, "회의"), h("dd", {}, `진행 중 ${fmt(db.open_meetings)}개 · 오늘 만든 회의 ${fmt(db.meetings_today)}개`))
+        : h("dl", { class: "kv" }, h("dt", {}, "상태"), h("dd", {}, tag("critical", "연결 안 됨")), h("dt", {}, "이유"), h("dd", {}, db.error)));
+
+    const st = traffic.status;
+    $("routes").replaceChildren(
+        h("p", { class: "empty" }, `응답 코드: 2xx ${fmt(st["2xx"] || 0)} · 3xx ${fmt(st["3xx"] || 0)} · 4xx ${fmt(st["4xx"] || 0)} · 5xx ${fmt(st["5xx"] || 0)}`),
+        table([["경로"], ["요청", true], ["오류(4xx·5xx)", true], ["평균 ms", true]],
+            traffic.routes.map(r => [r.route, fmt(r.count), r.errors ? fmt(r.errors) : "0", fmt(r.avg_ms, 1)]), "아직 요청이 없습니다"));
+
+    $("online").replaceChildren(db.ok
+        ? table([["이름"], ["아이디/이메일"], ["탭", true], ["마지막 활동"]],
+            db.online.map(u => [u.name, u.email, fmt(u.tabs), clock(u.last_activity)]), "접속 중인 사용자가 없습니다")
+        : h("p", { class: "empty" }, "DB 연결 안 됨"));
+    $("meetings").replaceChildren(db.ok
+        ? table([["코드"], ["개설자"], ["시작"], ["유지 시간"], ["참가자"]],
+            db.meetings.map(m => [m.code, m.host, clock(m.created_at), duration(Math.round((Date.now() - new Date(m.created_at)) / 1000)),
+                m.participants.length ? m.participants.join(", ") : "없음"]), "진행 중인 회의가 없습니다")
+        : h("p", { class: "empty" }, "DB 연결 안 됨"));
+
+    $("server").replaceChildren(h("dl", { class: "kv" },
+        h("dt", {}, "이름"), h("dd", {}, server.name),
+        h("dt", {}, "설정 파일"), h("dd", {}, server.config ?? "없음 (기본값 사용)"),
+        h("dt", {}, "가동 시간"), h("dd", {}, `${duration(server.uptime_s)} (시작 ${new Date(server.started_at * 1000).toLocaleDateString("ko-KR")} ${clock(server.started_at * 1000)})`),
+        h("dt", {}, "모델 런타임"), h("dd", {}, server.runtime),
+        h("dt", {}, "프로세스"), h("dd", {}, `PID ${server.pid} · Python ${server.python} · ${server.machine}`),
+        h("dt", {}, "시스템 부하"), h("dd", {}, `${server.load.join(" / ")} (1·5·15분 평균)`),
+        h("dt", {}, "최대 메모리"), h("dd", {}, `${fmt(server.max_rss_mb, 1)} MB`),
+        h("dt", {}, "갱신 간격"), h("dd", {}, `${server.refresh_seconds}초`)));
+}
+
+// ---------- 불러오기 / 로그인 ----------
+function setState(kind, text) { const s = $("state"); s.hidden = false; s.className = `state ${kind}`; s.textContent = text; }
+function showLogin(message = "") {
+    clearTimeout(timer);
+    $("dash").hidden = true; $("logout").hidden = true; $("state").hidden = true; $("updated").textContent = "";
+    $("login").hidden = false; $("login-msg").textContent = message;
+}
+async function refresh() {
+    clearTimeout(timer);
+    if (!token) return showLogin();
+    try {
+        const res = await fetch("/api/admin/stats", { headers: { Authorization: `Bearer ${token}` } });
+        if (res.status === 401) { token = null; sessionStorage.removeItem("authToken"); return showLogin("로그인이 필요합니다."); }
+        if (res.status === 403) return showLogin("관리자 계정이 아닙니다. config.toml의 [admin] emails에 있는 계정으로 로그인하세요.");
+        const data = await res.json();
+        refreshMs = Math.max(1, data.server.refresh_seconds) * 1000;
+        $("login").hidden = true; $("dash").hidden = false; $("logout").hidden = false;
+        render(data);
+        setState(data.db.ok ? "good" : "critical", data.db.ok ? "정상" : "DB 연결 안 됨");
+        $("updated").textContent = `마지막 갱신 ${clock(Date.now())}`;
+    } catch (e) {
+        // 서버가 꺼졌거나 네트워크 문제: 마지막 화면은 두고 상태만 바꾼 뒤 계속 다시 시도한다
+        setState("critical", "서버 응답 없음");
+    }
+    timer = setTimeout(refresh, refreshMs);
+}
+$("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    $("login-msg").textContent = "";
+    try {
+        const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: f.get("email").trim(), password: f.get("password") }) });
+        const data = await res.json();
+        if (!res.ok || !data.ok) { $("login-msg").textContent = data.error || "로그인에 실패했습니다."; return; }
+        token = data.token; sessionStorage.setItem("authToken", token);
+        e.target.reset();
+        refresh();
+    } catch (err) { $("login-msg").textContent = "서버에 연결할 수 없습니다."; }
+});
+$("logout").addEventListener("click", () => {
+    fetch("/api/logout", { method: "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+    token = null; sessionStorage.removeItem("authToken");
+    showLogin();
+});
+refresh();
+</script>
+</body>
+</html>

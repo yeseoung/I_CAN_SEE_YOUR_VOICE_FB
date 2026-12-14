@@ -25,6 +25,8 @@ export class Hangul {
     parts(){ return [this.out, this._render()]; }
     space(){ this._flush(); if (this.out && !this.out.endsWith(' ')) this.out += ' '; }
     input(j){
+        // 자모가 아니면(영어 지문자 A~Z) 조합 중인 음절을 끝내고 그대로 붙인다
+        if (!/^[ㄱ-ㅎㅏ-ㅣ]$/.test(j)){ this._flush(); this.out += j; return; }
         const ci = CHO.indexOf(j), vi = JUNG.indexOf(j), ti = JONG.indexOf(j);
         const isV = vi >= 0;
         if (this.c<0 && this.v<0){ if (isV) this.v=vi; else this.c=ci; return; }
@@ -59,7 +61,8 @@ export class Hangul {
 export function selftest(){
     const run = (seq) => { const h=new Hangul(); for(const j of seq) h.input(j); return h.text(); };
     const cases = [[['ㅎ','ㅏ','ㄴ','ㄱ','ㅡ','ㄹ'],'한글'],[['ㅜ','ㅜ'],'구'],
-        [['ㄱ','ㅏ','ㄴ','ㅏ'],'가나'],[['ㄱ','ㅗ','ㅏ'],'과'],[['ㅇ','ㅏ','ㄴ','ㄴ','ㅕ','ㅇ'],'안녕']];
+        [['ㄱ','ㅏ','ㄴ','ㅏ'],'가나'],[['ㄱ','ㅗ','ㅏ'],'과'],[['ㅇ','ㅏ','ㄴ','ㄴ','ㅕ','ㅇ'],'안녕'],
+        [['ㅎ','ㅏ','H','I'],'하HI'],[['A','ㄱ','ㅏ'],'A가']];
     for (const [s,e] of cases){ const g=run(s); console.assert(g===e, `자모조합 실패 ${s.join('')} -> ${g} (기대 ${e})`); }
     console.log("자모 조합 자체 점검 완료");
 }

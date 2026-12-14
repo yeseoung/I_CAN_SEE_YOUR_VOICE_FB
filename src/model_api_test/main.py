@@ -1,7 +1,13 @@
 import asyncio
 import os
+import platform
+import resource
 import secrets
+import sys
 import threading
+import time
+import tomllib
+from collections import Counter, defaultdict, deque
 from contextlib import asynccontextmanager
 
 import numpy as np
@@ -28,14 +34,29 @@ password_hasher = PasswordHash.recommended()
 
 
 BASE_DIR = Path(__file__).resolve().parent
+
+# 프로젝트 최상위 config.toml: 서버 이름·주소, 모델 런타임, 관리자 계정. 같은 값의 환경변수가 이긴다
+CONFIG_PATH = BASE_DIR.parents[1] / "config.toml"
+CONFIG = tomllib.loads(CONFIG_PATH.read_text(encoding="utf-8")) if CONFIG_PATH.exists() else {}
+SERVER_CONFIG = CONFIG.get("server", {})
+ADMIN_CONFIG = CONFIG.get("admin", {})
+ADMIN_EMAILS = {str(e).strip().lower() for e in ADMIN_CONFIG.get("emails", [])}
+# 서버를 켤 때 메모리에 올릴 모델. 나머지 모델 파일은 프로젝트에 남아 있고, 여기 넣으면 다시 쓸 수 있다
+LOAD_MODELS = CONFIG.get("models", {}).get("load", ["v2.1", "asl"])
+
 MODEL_PATH = BASE_DIR / "models" / "multi_hand_gesture_classifier.tflite"
 # MODEL_RUNTIME=kernix: 같은 기존 모델을 KERNIX로 실행 (tools/old_tflite_to_knx.py로 변환, 결과는 TFLite와 같음).
 # 11월 5일 재학습 모델은 KNX_PATH=.../multi_hand_gesture_classifier.knx
-MODEL_RUNTIME = os.environ.get("MODEL_RUNTIME", "tflite")
 KNX_PATH = Path(os.environ.get("KNX_PATH", BASE_DIR / "models" / "multi_hand_gesture_classifier_old.knx"))
 NEW_KNX_PATH = BASE_DIR / "models" / "multi_hand_gesture_classifier.knx"
 KERNIX_ROOT = Path(os.environ.get("KERNIX_ROOT", BASE_DIR.parents[3] / "KERNIX"))
 STATIC_DIR = BASE_DIR / "static"
+
+MODEL_RUNTIME = os.environ.get("MODEL_RUNTIME") or SERVER_CONFIG.get("model_runtime", "tflite")
+# KERNIX는 Apple Silicon 전용이고 따로 빌드한 라이브러리가 있어야 한다. 못 쓰면 TFLite로 바꿔 서버는 뜨게 한다
+if MODEL_RUNTIME == "kernix" and (platform.machine() != "arm64" or not (KERNIX_ROOT / "python" / "libkernix.dylib").exists()):
+    print(f"KERNIX를 쓸 수 없어(Apple Silicon 아님 또는 {KERNIX_ROOT}/python/libkernix.dylib 없음) TFLite로 실행합니다.")
+    MODEL_RUNTIME = "tflite"
 
 # 기존 코드에 정의되어 있어야 하는 항목
 actions = [
@@ -56,14 +77,22 @@ MODELS = {
     "v1": {"conf": 0.9},
     "v2": {"conf": 0.8},
     "v2.1": {"conf": 0.8},
+    # 영어(ASL) 알파벳: 학습 프로젝트 models/asl (2026-12-10). 한글 v2와 같은 손 고르기·75차원 특징·확정 규칙.
+    # 학습 데이터가 사진이라 입력은 프레임 1개다
+    "asl": {"conf": 0.8, "classes": [chr(c) for c in range(ord("A"), ord("Z") + 1)], "frames": 1},
 }
 REPEAT = 3
+
+if unknown := [v for v in LOAD_MODELS if v not in MODELS]:
+    raise ValueError(f"config.toml [models] load에 없는 모델 이름: {unknown}. 쓸 수 있는 이름: {list(MODELS)}")
 
 
 def model_path(version):
     """버전과 런타임에 맞는 모델 파일. v1은 MODEL_PATH / KNX_PATH 설정을 따른다."""
 
     kernix = MODEL_RUNTIME == "kernix"
+    if version == "asl":
+        return BASE_DIR / "models" / ("asl_classifier." + ("knx" if kernix else "tflite"))
     if version.startswith("v2"):
         return BASE_DIR / "models" / (f"multi_hand_gesture_classifier_{version.replace('.', '_')}." + ("knx" if kernix else "tflite"))
     return KNX_PATH if kernix else MODEL_PATH
@@ -137,20 +166,20 @@ def parse_size(msg):
 
 
 def pick_hand(right, left, version):
-    """→ (지문자 손, 왼손이라 반전할지). v1: 오른손 우선. v2·v2.1: 두 손이 보이면 손목이 더 높은 손(v2 학습 규칙)"""
+    """→ (지문자 손, 왼손이라 반전할지). v1: 오른손 우선. v2·v2.1·asl: 두 손이 보이면 손목이 더 높은 손(v2 학습 규칙)"""
 
-    if right is None or (version.startswith("v2") and left is not None and left[0, 1] < right[0, 1]):
+    if right is None or (version != "v1" and left is not None and left[0, 1] < right[0, 1]):
         return left, left is not None
 
     return right, False
 
 
 def process_hand_landmarks(joint, mirror=False, version="v1", w=1.0, h=1.0):
-    """손 랜드마크 (21, 2) → 모델 입력 특징. v1: 55차원, v2·v2.1: 55 + 뼈 길이 비율 20 = 75차원"""
+    """손 랜드마크 (21, 2) → 모델 입력 특징. v1: 55차원, v2·v2.1·asl: 55 + 뼈 길이 비율 20 = 75차원"""
 
     joint = joint.copy()
 
-    if version.startswith("v2"):
+    if version != "v1":
         # v2는 반전하지 않은 원본 프레임의 픽셀 좌표로 학습했다. 받은 좌표는 반전 프레임 기준이라 되돌린다
         joint[:, 0] = 1.0 - joint[:, 0]
         joint *= np.array([w, h], dtype=np.float32)
@@ -163,7 +192,7 @@ def process_hand_landmarks(joint, mirror=False, version="v1", w=1.0, h=1.0):
 
     features = [vector.flatten(), angle_label.flatten()]
 
-    if version.startswith("v2"):
+    if version != "v1":
         features.append(Bone_Length_Ratio(joint))
 
     return np.concatenate(features).astype(np.float32)
@@ -193,14 +222,47 @@ def predict_action(interpreter, input_data):
 
 interpreters = {}  # 버전 -> 모델
 
+# --- 관리자 페이지용 통계 (메모리에만, 서버를 다시 켜면 0부터) ---
+STARTED_AT = time.time()
+TRAFFIC_WINDOW = 300  # 그래프로 보여 줄 최근 초
+traffic = defaultdict(lambda: [0, 0])  # 초(int) -> [HTTP 요청 수, 수어 인식 프레임 수]
+route_stats = defaultdict(lambda: {"count": 0, "errors": 0, "total_ms": 0.0})  # "GET /api/meetings" -> 누적
+status_counts = Counter()  # "2xx", "4xx" ...
+active_sign_sockets = 0
+model_info = {}  # 버전 -> 파일·크기·입력 모양 (시작할 때 채움)
+model_stats = defaultdict(lambda: {"calls": 0, "last_used": None, "recent_ms": deque(maxlen=200)})
+
+
+def count_traffic(kind: int):
+    """kind 0: HTTP 요청, 1: 수어 인식 프레임. 이벤트 루프에서만 부른다"""
+    now = int(time.time())
+    traffic[now][kind] += 1
+    if len(traffic) > TRAFFIC_WINDOW + 30:
+        for second in [s for s in traffic if s < now - TRAFFIC_WINDOW]:
+            del traffic[second]
+
+
+def record_inference(version: str, ms: float):
+    """추론 한 번의 시간. inference_lock 안에서 불러 스레드끼리 겹치지 않는다"""
+    stat = model_stats[version]
+    stat["calls"] += 1
+    stat["last_used"] = time.time()
+    stat["recent_ms"].append(ms)
+
 # 공유 분류 모델의 동시 접근 방지 (검출기는 연결마다 따로라 잠그지 않는다)
 inference_lock = threading.Lock()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    for version in MODELS:
+    for version in LOAD_MODELS:
         interpreters[version] = initialize_model(version)
+        m = interpreters[version]
+        model_info[version] = {
+            "file": model_path(version).name,
+            "size_kb": round(model_path(version).stat().st_size / 1024),
+            "input_shape": list(m.in_shape) if MODEL_RUNTIME == "kernix" else m.get_input_details()[0]["shape"].tolist(),
+        }
 
     # 실시간 연결(rooms)은 재시작하면 사라지므로, DB에 열린 채 남은 회의와 참가 기록을 닫는다
     with engine.begin() as conn:
@@ -217,9 +279,20 @@ app = FastAPI(lifespan=lifespan)
 
 @app.middleware("http")
 async def no_cache(request, call_next):
+    started = time.perf_counter()
     # 브라우저가 고치기 전의 hands.js 같은 옛 파일을 쓰지 않게, 매번 서버에 바뀌었는지 물어보게 한다 (안 바뀌면 304)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-cache"
+
+    # 관리자 페이지 트래픽 통계. 관리자 페이지 자신의 주기적 조회는 세지 않는다
+    route = getattr(request.scope.get("route"), "path", None) or "(없는 경로)"
+    if route != "/api/admin/stats":
+        count_traffic(0)
+        stat = route_stats[f"{request.method} {route}"]
+        stat["count"] += 1
+        stat["total_ms"] += (time.perf_counter() - started) * 1000
+        stat["errors"] += response.status_code >= 400
+        status_counts[f"{response.status_code // 100}xx"] += 1
     return response
 
 app.mount(
@@ -245,6 +318,12 @@ async def recognition():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/admin")
+async def admin_page():
+    # 페이지는 누구나 받지만, 데이터(/api/admin/stats)는 관리자만 볼 수 있다
+    return FileResponse(STATIC_DIR / "admin.html")
+
+
 
 # --- DB 로그인 세션 / 회의 관리 ---
 
@@ -254,7 +333,7 @@ rooms: dict[str, dict[str, dict]] = {}
 
 
 def get_session_user(token: str | None):
-    """토큰을 이용해 DB에서 로그인 사용자를 확인한다. 있으면 (user_id, display_name) 행, 없으면 None."""
+    """토큰을 이용해 DB에서 로그인 사용자를 확인한다. 있으면 (user_id, email, display_name) 행, 없으면 None."""
     if not token:
         return None
 
@@ -273,7 +352,7 @@ def get_session_user(token: str | None):
                   AND s.revoked_at IS NULL
                   AND s.expires_at > NOW()
                   AND s.last_activity_at > NOW() - INTERVAL '1 hour'
-                RETURNING u.user_id, u.display_name
+                RETURNING u.user_id, u.email, u.display_name
             """),
             {"token_hash": token_hash},
         ).first()
@@ -287,6 +366,11 @@ def session_user(req: Request):
     token = authorization.removeprefix("Bearer ").strip()
 
     return get_session_user(token)
+
+
+def role_of(email: str) -> str:
+    """config.toml [admin] emails에 있으면 관리자"""
+    return "admin" if email.lower() in ADMIN_EMAILS else "user"
 
 
 def unauthorized():
@@ -477,7 +561,7 @@ async def login(req: Request):
     return {
         "ok": True,
         "name": user.display_name,
-        "role": "user",
+        "role": role_of(user.email),
         "token": token,
     }
 
@@ -519,7 +603,7 @@ async def heartbeat(req: Request):
     user = session_user(req)
     if user is None:
         return unauthorized()
-    return {"ok": True, "name": user.display_name, "role": "user"}
+    return {"ok": True, "name": user.display_name, "role": role_of(user.email)}
 
 
 @app.post("/api/meetings")
@@ -693,7 +777,9 @@ def process_hands(msg: dict, state: dict) -> dict:
         raise ValueError("메시지는 {\"right\", \"left\"} 객체여야 합니다.")
 
     version = state["version"]
-    w, h = parse_size(msg) if version.startswith("v2") else (1.0, 1.0)
+    w, h = parse_size(msg) if version != "v1" else (1.0, 1.0)
+    frames = MODELS[version].get("frames", seq_length)
+    classes = MODELS[version].get("classes", actions)
 
     right_hand_lmList, mirror = pick_hand(
         parse_hand(msg.get("right")),
@@ -720,11 +806,11 @@ def process_hands(msg: dict, state: dict) -> dict:
 
     state["seq"].append(d)
 
-    if len(state["seq"]) > seq_length:
-        state["seq"] = state["seq"][-seq_length:]
+    if len(state["seq"]) > frames:
+        state["seq"] = state["seq"][-frames:]
 
     # 충분한 프레임이 모이지 않았으면 대기
-    if len(state["seq"]) < seq_length:
+    if len(state["seq"]) < frames:
         return {
             "detected": True,
             "action": state["current_action"],
@@ -734,14 +820,16 @@ def process_hands(msg: dict, state: dict) -> dict:
             "frames_collected": len(state["seq"]),
         }
 
-    # 모델 입력 shape: [1, 10, 특징 수]
+    # 모델 입력 shape: [1, 프레임 수(10, asl은 1), 특징 수]
     input_data = np.expand_dims(
         np.asarray(state["seq"], dtype=np.float32),
         axis=0,
     )
 
     with inference_lock:
+        started = time.perf_counter()
         y_pred = predict_action(interpreters[version], input_data)
+        record_inference(version, (time.perf_counter() - started) * 1000)
 
     i_pred = int(np.argmax(y_pred))
     conf = float(y_pred[i_pred])
@@ -751,7 +839,7 @@ def process_hands(msg: dict, state: dict) -> dict:
     stable, new = False, None
 
     if conf >= MODELS[version]["conf"]:
-        letter = actions[i_pred]
+        letter = classes[i_pred]
         state["history"] = (state["history"] + [letter])[-REPEAT:]
         stable = len(state["history"]) == REPEAT and len(set(state["history"])) == 1
 
@@ -776,9 +864,10 @@ def process_hands(msg: dict, state: dict) -> dict:
 
 @app.websocket("/ws/sign")
 async def sign_recognition(websocket: WebSocket):
-    # 사용할 지문자 모델은 접속 주소로 고른다: /ws/sign?model=v2 또는 v2.1 (기본 v1)
-    version = websocket.query_params.get("model", "v1")
-    if version not in MODELS:
+    # 사용할 지문자 모델은 접속 주소로 고른다: /ws/sign?model=v2.1 또는 asl
+    # 올린 모델만 쓸 수 있다 (config.toml [models] load). 주소에 모델이 없으면 한글 v2.1 (/recognition 데모)
+    version = websocket.query_params.get("model", "v2.1")
+    if version not in interpreters:
         await websocket.close(code=1008)
         return
 
@@ -788,6 +877,8 @@ async def sign_recognition(websocket: WebSocket):
     state = new_state(version)
 
     frame_id = 0
+    global active_sign_sockets
+    active_sign_sockets += 1
 
     try:
         while True:
@@ -802,6 +893,7 @@ async def sign_recognition(websocket: WebSocket):
             )
 
             frame_id += 1
+            count_traffic(1)
 
             result["frame_id"] = frame_id
 
@@ -824,3 +916,107 @@ async def sign_recognition(websocket: WebSocket):
             await websocket.close(code=1011)
         except RuntimeError:
             pass
+
+    finally:
+        active_sign_sockets -= 1
+
+# --- 관리자 페이지 API ---
+
+def db_stats():
+    """PostgreSQL 상태와 접속 사용자·진행 중인 회의. DB가 안 되면 ok=False와 이유"""
+    started = time.perf_counter()
+    try:
+        with engine.connect() as conn:
+            summary = conn.execute(text("""
+                SELECT pg_size_pretty(pg_database_size(current_database())) AS size,
+                       (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()) AS connections,
+                       (SELECT count(*) FROM users) AS users,
+                       (SELECT count(*) FROM meetings WHERE ended_at IS NULL) AS open_meetings,
+                       (SELECT count(*) FROM meetings WHERE created_at >= CURRENT_DATE) AS meetings_today,
+                       split_part(version(), ' ', 2) AS version
+            """)).mappings().one()
+            # 접속 판정은 tools/db_users.sh와 같다: 유효한 세션 중 3분 안에 heartbeat가 온 것
+            online = conn.execute(text("""
+                SELECT u.email, u.display_name AS name, COUNT(*) AS tabs, MAX(s.last_activity_at) AS last_activity
+                FROM user_sessions s JOIN users u USING (user_id)
+                WHERE s.revoked_at IS NULL AND s.expires_at > NOW() AND s.last_activity_at > NOW() - INTERVAL '3 minutes'
+                GROUP BY u.email, u.display_name ORDER BY last_activity DESC
+            """)).mappings().all()
+            meetings = conn.execute(text("""
+                SELECT m.code, h.display_name AS host, m.created_at,
+                       COALESCE(array_agg(u.display_name) FILTER (WHERE p.left_at IS NULL), '{}') AS participants
+                FROM meetings m JOIN users h ON h.user_id = m.host_user_id
+                LEFT JOIN meeting_participants p USING (meeting_id) LEFT JOIN users u ON u.user_id = p.user_id
+                WHERE m.ended_at IS NULL GROUP BY m.meeting_id, h.display_name ORDER BY m.created_at
+            """)).mappings().all()
+    except Exception as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+    return {
+        "ok": True,
+        "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+        **dict(summary),
+        "pool": {"in_use": engine.pool.checkedout(), "idle": engine.pool.checkedin()},
+        "online": [dict(r) for r in online],
+        "meetings": [dict(r) for r in meetings],
+    }
+
+
+@app.get("/api/admin/stats")
+async def admin_stats(req: Request):
+    user = session_user(req)
+    if user is None:
+        return unauthorized()
+    if role_of(user.email) != "admin":
+        return JSONResponse({"error": "관리자 계정만 볼 수 있습니다."}, status_code=403)
+
+    now = int(time.time())
+    max_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    max_rss_bytes = max_rss if sys.platform == "darwin" else max_rss * 1024  # macOS는 바이트, Linux는 KB
+    models = []
+    for version, settings in MODELS.items():
+        with inference_lock:  # 추론 스레드가 recent_ms에 쓰는 중에 읽으면 deque 오류가 난다
+            stat = model_stats[version]
+            recent = list(stat["recent_ms"])
+        models.append({
+            "version": version,
+            "loaded": version in interpreters,
+            **model_info.get(version, {}),
+            "classes": len(settings.get("classes", actions)),
+            "conf": settings["conf"],
+            "calls": stat["calls"],
+            "avg_ms": round(sum(recent) / len(recent), 3) if recent else None,
+            "max_ms": round(max(recent), 3) if recent else None,
+            "last_used": stat["last_used"],
+        })
+
+    return {
+        "server": {
+            "name": SERVER_CONFIG.get("name", "SORI"),
+            "config": str(CONFIG_PATH) if CONFIG else None,
+            "pid": os.getpid(),
+            "python": platform.python_version(),
+            "machine": platform.machine(),
+            "runtime": MODEL_RUNTIME,
+            "started_at": STARTED_AT,
+            "uptime_s": round(time.time() - STARTED_AT),
+            "load": [round(x, 2) for x in os.getloadavg()],
+            "max_rss_mb": round(max_rss_bytes / 1024 / 1024, 1),
+            "refresh_seconds": ADMIN_CONFIG.get("refresh_seconds", 2),
+        },
+        "traffic": {
+            # 최근 TRAFFIC_WINDOW초, 빈 초는 0. 지금 진행 중인 초는 덜 찼으니 빼고 직전 초까지
+            "series": [[s, *traffic.get(s, (0, 0))] for s in range(now - TRAFFIC_WINDOW, now)],
+            "status": dict(status_counts),
+            "routes": sorted(
+                ({"route": r, "count": v["count"], "errors": v["errors"], "avg_ms": round(v["total_ms"] / v["count"], 1)}
+                 for r, v in route_stats.items()),
+                key=lambda r: -r["count"],
+            ),
+            "sign_sockets": active_sign_sockets,
+            "room_sockets": sum(len(r) for r in rooms.values()),
+            "live_rooms": len(rooms),
+        },
+        "models": models,
+        "db": db_stats(),
+    }

@@ -20,3 +20,6 @@ code-review-report.html
 
 # HTTPS용 로컬 인증서 (README의 HTTPS 실행 참고)
 certs/
+
+# 서버 로그 (tools/run_server.sh)
+logs/
