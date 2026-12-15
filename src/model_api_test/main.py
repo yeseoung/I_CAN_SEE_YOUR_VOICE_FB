@@ -281,6 +281,33 @@ def session_user(req: Request) -> str | None:
 
     return get_session_user(token)
 
+def get_session_user_info(token: str | None) -> dict | None:
+    """토큰을 이용해 DB에서 로그인 사용자의 UUID와 이름을 확인한다."""
+    if not token:
+        return None
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("""
+                SELECT u.user_id, u.display_name
+                FROM user_sessions AS s
+                JOIN users AS u ON s.user_id = u.user_id
+                WHERE s.token_hash = :token_hash
+                  AND s.revoked_at IS NULL
+                  AND s.expires_at > NOW()
+            """),
+            {"token_hash": token_hash},
+        ).first()
+
+    if row is None:
+        return None
+
+    return {
+        "user_id": str(row.user_id),
+        "display_name": row.display_name,
+    }
 
 def unauthorized():
     return JSONResponse({"error": "로그인이 필요합니다."}, status_code=401)
@@ -509,12 +536,44 @@ async def logout(req: Request):
 
 @app.post("/api/meetings")
 async def create_meeting(req: Request):
-    host = session_user(req)
-    if host is None:
+    authorization = req.headers.get("authorization", "")
+    token = authorization.removeprefix("Bearer ").strip()
+    user = get_session_user_info(token)
+
+    if user is None:
         return unauthorized()
-    code = secrets.token_hex(3)  # 6자리 회의 코드
-    meetings[code] = host
-    return {"code": code, "host": host}
+
+    # DB의 회의 코드 규칙에 맞는 8자리 코드 생성
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+    for _ in range(5):
+        code = "".join(secrets.choice(alphabet) for _ in range(8))
+
+        with engine.begin() as conn:
+            result = conn.execute(
+                text("""
+                    INSERT INTO meetings (meeting_code, created_by)
+                    VALUES (:code, :user_id)
+                    ON CONFLICT (meeting_code) DO NOTHING
+                    RETURNING meeting_code
+                """),
+                {
+                    "code": code,
+                    "user_id": user["user_id"],
+                },
+            ).first()
+
+        if result is not None:
+            meetings[code] = user["display_name"]
+            return {
+                "code": code,
+                "host": user["display_name"],
+            }
+
+    return JSONResponse(
+        {"error": "회의 코드 생성에 실패했습니다. 다시 시도해 주세요."},
+        status_code=500,
+    )
 
 
 @app.get("/api/meetings")
