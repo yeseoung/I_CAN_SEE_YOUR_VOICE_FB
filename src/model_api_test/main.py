@@ -11,12 +11,13 @@ from collections import Counter, defaultdict, deque
 from contextlib import asynccontextmanager
 
 import numpy as np
+from PIL import Image
 from model_api_test.modules.utils import Bone_Length_Ratio, Vector_Normalization
 
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, UploadFile, File, Body, Header
 from pathlib import Path
 
 import hashlib
@@ -51,6 +52,9 @@ KNX_PATH = Path(os.environ.get("KNX_PATH", BASE_DIR / "models" / "multi_hand_ges
 NEW_KNX_PATH = BASE_DIR / "models" / "multi_hand_gesture_classifier.knx"
 KERNIX_ROOT = Path(os.environ.get("KERNIX_ROOT", BASE_DIR.parents[3] / "KERNIX"))
 STATIC_DIR = BASE_DIR / "static"
+UPLOAD_DIR = BASE_DIR / "uploads"
+PROFILE_DIR = UPLOAD_DIR / "profiles"
+PROFILE_DIR.mkdir(parents=True, exist_ok=True)
 
 MODEL_RUNTIME = os.environ.get("MODEL_RUNTIME") or SERVER_CONFIG.get("model_runtime", "tflite")
 # KERNIX는 Apple Silicon 전용이고 따로 빌드한 라이브러리가 있어야 한다. 못 쓰면 TFLite로 바꿔 서버는 뜨게 한다
@@ -301,6 +305,12 @@ app.mount(
     name="static",
 )
 
+app.mount(
+    "/uploads",
+    StaticFiles(directory=str(UPLOAD_DIR)),
+    name="uploads",
+)
+
 @app.get("/")
 async def index():
     return FileResponse(STATIC_DIR / "app.html")
@@ -366,6 +376,179 @@ def session_user(req: Request):
     token = authorization.removeprefix("Bearer ").strip()
 
     return get_session_user(token)
+
+def get_session_user_info(token: str | None) -> dict | None:
+    """토큰을 이용해 DB에서 로그인 사용자의 UUID와 이름을 확인한다."""
+    if not token:
+        return None
+
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("""
+                SELECT
+                    u.user_id,
+                    u.display_name,
+                    u.email,
+                    u.created_at,
+                    u.language_code,
+                    u.profile_image
+                FROM user_sessions AS s
+                JOIN users AS u ON s.user_id = u.user_id
+                WHERE s.token_hash = :token_hash
+                  AND s.revoked_at IS NULL
+                  AND s.expires_at > NOW()
+                  AND s.last_activity_at > NOW() - INTERVAL '1 hour'
+            """),
+            {"token_hash": token_hash},
+        ).first()
+
+    if row is None:
+        return None
+
+    return {
+        "user_id": str(row.user_id),
+        "display_name": row.display_name,
+        "email": row.email,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "language_code": row.language_code,
+        "profile_image": row.profile_image,
+    }
+
+@app.get("/api/me")
+async def get_my_info(req: Request, authorization: str = Header(default="")):
+    token = authorization.removeprefix("Bearer ").strip()
+    user = get_session_user_info(token)
+
+    if user is None:
+        return unauthorized()
+
+    return {
+        "ok": True,
+        "user": user,
+    }
+
+
+@app.patch("/api/me")
+async def update_my_info(req: Request, authorization: str = Header(default="")):
+    token = authorization.removeprefix("Bearer ").strip()
+    user = get_session_user_info(token)
+
+    if user is None:
+        return unauthorized()
+
+    body = await req.json()
+    display_name = str(body.get("display_name") or "").strip()
+    language_code = str(body.get("language_code") or "").strip()
+
+    if not display_name or len(display_name) > 50:
+        return JSONResponse(
+            {"ok": False, "error": "이름은 1~50자로 입력해주세요."},
+            status_code=400,
+        )
+
+    if language_code not in ("ko-KR", "en-US"):
+        return JSONResponse(
+            {"ok": False, "error": "지원하지 않는 언어입니다."},
+            status_code=400,
+        )
+
+    with engine.begin() as conn:
+        conn.execute(
+            text("""
+                UPDATE users
+                SET display_name = :display_name,
+                    language_code = :language_code
+                WHERE user_id = :user_id
+            """),
+            {
+                "display_name": display_name,
+                "language_code": language_code,
+                "user_id": user["user_id"],
+            },
+        )
+
+    updated_user = get_session_user_info(token)
+
+    return {
+        "ok": True,
+        "message": "회원 정보가 수정되었습니다.",
+        "user": updated_user,
+    }
+
+
+@app.post("/api/me/profile-image")
+async def upload_profile_image(
+    req: Request,
+    file: UploadFile = File(...),
+    authorization: str = Header(default=""),
+):
+    token = authorization.removeprefix("Bearer ").strip()
+    user = get_session_user_info(token)
+
+    if user is None:
+        return unauthorized()
+
+    allowed_types = {
+        "image/jpeg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+    }
+
+    extension = allowed_types.get(file.content_type)
+    if extension is None:
+        return JSONResponse(
+            {"ok": False, "error": "JPG, PNG, WEBP 이미지만 업로드할 수 있습니다."},
+            status_code=400,
+        )
+
+    image_bytes = await file.read(5 * 1024 * 1024 + 1)
+    if len(image_bytes) > 5 * 1024 * 1024:
+        return JSONResponse(
+            {"ok": False, "error": "사진은 5MB 이하만 업로드할 수 있습니다."},
+            status_code=413,
+        )
+
+    try:
+        from io import BytesIO
+
+        with Image.open(BytesIO(image_bytes)) as image:
+            image.verify()
+    except Exception:
+        return JSONResponse(
+            {"ok": False, "error": "올바른 이미지 파일이 아닙니다."},
+            status_code=400,
+        )
+
+    filename = f"{user['user_id']}_{uuid.uuid4().hex}{extension}"
+    save_path = PROFILE_DIR / filename
+    save_path.write_bytes(image_bytes)
+
+    profile_image = f"/uploads/profiles/{filename}"
+
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                    UPDATE users
+                    SET profile_image = :profile_image
+                    WHERE user_id = :user_id
+                """),
+                {
+                    "profile_image": profile_image,
+                    "user_id": user["user_id"],
+                },
+            )
+    except Exception:
+        save_path.unlink(missing_ok=True)
+        raise
+
+    return {
+        "ok": True,
+        "message": "프로필 사진이 변경되었습니다.",
+        "profile_image": profile_image,
+    }
 
 
 def role_of(email: str) -> str:
@@ -475,8 +658,10 @@ async def register(req: Request):
 
 
 @app.post("/api/login")
-async def login(req: Request):
-    body = await req.json()
+async def login(body: dict = Body(..., example={
+    "email": "가입한 이메일",
+    "password": "가입한 비밀번호"
+})):
 
     # 로그인 입력값 가져오기
     email = str(body.get("email") or "").strip().lower()

@@ -23,3 +23,6 @@ certs/
 
 # 서버 로그 (tools/run_server.sh)
 logs/
+
+# 사용자가 올린 프로필 사진 (/api/me/profile-image)
+src/model_api_test/uploads/

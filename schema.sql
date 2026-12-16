@@ -9,6 +9,10 @@ CREATE TABLE IF NOT EXISTS users (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 마이페이지(/api/me)용 컬럼. 이미 만든 DB에도 추가되게 ALTER로 둔다
+ALTER TABLE users ADD COLUMN IF NOT EXISTS language_code TEXT NOT NULL DEFAULT 'ko-KR';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS profile_image TEXT;
+
 CREATE TABLE IF NOT EXISTS user_sessions (
     session_id       UUID PRIMARY KEY,
     user_id          UUID NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,

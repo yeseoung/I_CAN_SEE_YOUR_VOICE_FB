@@ -159,7 +159,7 @@ function Register({ onBack }) {
 function Login({ message, onLogin }) {
     const [showRegister, setShowRegister] = useState(false);
     const [email, setEmail] = useState("");
-    const [password, setPassword] = useState("demo");
+    const [password, setPassword] = useState("");
     const [msg, setMsg] = useState({ text: message || "", info: false });
     const [busy, setBusy] = useState(false);
 
@@ -266,28 +266,333 @@ function Login({ message, onLogin }) {
 
 // ---------- 로그인 이후 공통 헤더 ----------
 function Header({ user, screen, go, onLogout }) {
-    const nav = (id, label) => html`
-        <button class=${"navlink" + (screen === id ? " active" : "")} aria-current=${screen === id ? "page" : null} onClick=${() => go(id)}>${label}</button>`;
     return html`
     <header class="appbar">
         <div class="appbar-inner">
             <button class="wordmark wordmark-btn" onClick=${() => go("lobby")}>SORI</button>
-            <nav class="topnav">${nav("lobby", "홈")}${nav("mypage", "마이페이지")}
-                ${user.role === "admin" && html`<a class="navlink" href="/admin">관리자</a>`}</nav>
-            <div class="userchip">
-                <span class="avatar" aria-hidden="true">${initial(user.name)}</span>
-                <span class="uname">${user.name}</span>
-                <button class="link-btn" onClick=${onLogout}>로그아웃</button>
+            <div class="header-actions">
+                <button class="header-action header-create" onClick=${() => go("create")}>빠른 회의 개설</button>
+                <button class="header-action header-join" onClick=${() => go("join")}>회의 참가</button>
+                <button class=${"header-profile" + (screen === "mypage" ? " active" : "")}
+                    onClick=${() => go("mypage")}>
+                    <span class="avatar">${initial(user.name)}</span>
+                    <span class="header-profile-name">${user.name}</span>
+                </button>
+                ${user.role === "admin" && html`<a class="navlink header-logout" href="/admin">관리자</a>`}
+                <button class="link-btn header-logout" onClick=${onLogout}>로그아웃</button>
             </div>
         </div>
     </header>`;
 }
 
-// ---------- 홈 ----------
-function Lobby({ user, onEnter }) {
+// ---------- 하단 슬라이딩 메뉴 ----------
+function BottomNav({ screen, go }) {
+    const active = screen === "create" ? 0 : screen === "join" ? 2 : 1;
+
+    return html`
+    <nav class="bottom-nav" aria-label="주요 화면 이동">
+        <div class="bottom-nav-track">
+            <div class="bottom-nav-slider" style=${{ transform: `translateX(${active * 100}%)` }}></div>
+            <button class=${"bottom-nav-item" + (active === 0 ? " selected" : "")}
+                onClick=${() => go("create")}>빠른 회의 개설</button>
+            <button class=${"bottom-nav-item" + (active === 1 ? " selected" : "")}
+                onClick=${() => go("lobby")}>홈</button>
+            <button class=${"bottom-nav-item" + (active === 2 ? " selected" : "")}
+                onClick=${() => go("join")}>회의 참가</button>
+        </div>
+    </nav>`;
+}
+
+// ---------- 회의 개설 / 참가 공통 화면 ----------
+function MeetingSetup({ mode, user, onStart, onBack }) {
+    const [meetingDate, setMeetingDate] = useState("");
+    const [meetingTitle, setMeetingTitle] = useState("");
+    const [inviteTarget, setInviteTarget] = useState("");
     const [code, setCode] = useState("");
+    const [displayName, setDisplayName] = useState(user.name);
+    const [signEnabled, setSignEnabled] = useState(prefs.signDefault);
+    const [mediaMode, setMediaMode] = useState("video");
+    const [audioDevices, setAudioDevices] = useState([]);
+    const [videoDevices, setVideoDevices] = useState([]);
+    const [audioId, setAudioId] = useState("");
+    const [videoId, setVideoId] = useState("");
+    const [stream, setStream] = useState(null);
+    const [error, setError] = useState("");
+    const videoRef = useRef(null);
+    const streamRef = useRef(null);
+    const audioContextRef = useRef(null);
+    const transferred = useRef(false);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        const openDevices = async () => {
+            try {
+                const constraints = {
+                    audio: audioId ? { deviceId: { exact: audioId } } : true,
+                    video: mediaMode === "video"
+                        ? (videoId ? { deviceId: { exact: videoId } } : true)
+                        : false
+                };
+
+                const next = await navigator.mediaDevices.getUserMedia(constraints);
+
+                if (cancelled) {
+                    next.getTracks().forEach(track => track.stop());
+                    return;
+                }
+
+                streamRef.current?.getTracks().forEach(track => track.stop());
+                streamRef.current = next;
+                setStream(next);
+                setError("");
+
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                if (!cancelled) {
+                    setAudioDevices(devices.filter(d => d.kind === "audioinput"));
+                    setVideoDevices(devices.filter(d => d.kind === "videoinput"));
+                }
+            } catch (err) {
+                if (!cancelled) {
+                    setError("카메라 또는 마이크에 접근할 수 없습니다. 브라우저 권한을 확인해 주세요.");
+                }
+            }
+        };
+
+        openDevices();
+
+        return () => {
+            cancelled = true;
+            if (!transferred.current) {
+                streamRef.current?.getTracks().forEach(track => track.stop());
+            }
+        };
+    }, [audioId, videoId, mediaMode]);
+
+    // 카메라 미리보기 영상 연결
+    useEffect(() => {
+        const video = videoRef.current;
+
+        if (video && stream && mediaMode === "video") {
+            video.srcObject = stream;
+            video.muted = true;
+            video.play().catch(() => {});
+        }
+
+        return () => {
+            if (video) {
+                video.pause();
+                video.srcObject = null;
+            }
+        };
+    }, [stream, mediaMode]);
+
+    // 오디오 모드: 마이크 입력을 스피커로 실시간 출력
+    useEffect(() => {
+        if (!stream || mediaMode !== "audio") return;
+
+        let context = null;
+
+        const startAudioTest = async () => {
+            try {
+                const AudioContextClass =
+                    window.AudioContext || window.webkitAudioContext;
+
+                if (!AudioContextClass) {
+                    setError("이 브라우저에서는 오디오 미리듣기를 지원하지 않습니다.");
+                    return;
+                }
+
+                context = new AudioContextClass();
+                audioContextRef.current = context;
+
+                const source = context.createMediaStreamSource(stream);
+                const gain = context.createGain();
+
+                // 하울링 방지를 위해 출력 음량을 낮춰 시작
+                gain.gain.value = 0.5;
+
+                source.connect(gain);
+                gain.connect(context.destination);
+
+                if (context.state === "suspended") {
+                    await context.resume();
+                }
+
+                setError("");
+            } catch (err) {
+                setError("마이크 오디오 미리듣기를 시작하지 못했습니다. 브라우저 권한을 확인해 주세요.");
+            }
+        };
+
+        startAudioTest();
+
+        return () => {
+            if (context && context.state !== "closed") {
+                context.close().catch(() => {});
+            }
+            if (audioContextRef.current === context) {
+                audioContextRef.current = null;
+            }
+        };
+    }, [stream, mediaMode]);
+
+    const start = async (e) => {
+        e.preventDefault();
+        setError("");
+
+        if (!stream) {
+            setError("카메라 또는 마이크 연결을 확인해 주세요.");
+            return;
+        }
+
+        if (mode === "join" && !code.trim()) {
+            setError("회의 코드를 입력하세요.");
+            return;
+        }
+
+        if (mode === "join" && !displayName.trim()) {
+            setError("회의에서 사용할 이름을 입력하세요.");
+            return;
+        }
+
+        const result = await onStart({
+            stream,
+            code: code.trim(),
+            details: {
+                meetingDate,
+                meetingTitle,
+                inviteTarget,
+                signEnabled,
+                displayName,
+                mediaMode
+            }
+        });
+
+        if (result !== true) {
+            setError(typeof result === "string" ? result : "회의를 시작할 수 없습니다.");
+            return;
+        }
+
+        transferred.current = true;
+    };
+
+    const creating = mode === "create";
+
+    return html`
+    <main class="setup-page">
+        <div class="setup-layout">
+            <section class="setup-card setup-form-card">
+                <h1>${creating ? "회의 세부사항을 입력하세요." : "간편하게 회의에 참가하세요."}</h1>
+
+                <form onSubmit=${start} class="setup-form">
+                    ${creating ? html`
+                        <input class="setup-input" type="date"
+                            aria-label="회의 일정" value=${meetingDate}
+                            onChange=${e => setMeetingDate(e.target.value)}
+                            placeholder="회의 일정" />
+                        <input class="setup-input" aria-label="회의 제목"
+                            value=${meetingTitle}
+                            onInput=${e => setMeetingTitle(e.target.value)}
+                            placeholder="회의 제목" />
+                        <input class="setup-input" aria-label="초대 대상자"
+                            value=${inviteTarget}
+                            onInput=${e => setInviteTarget(e.target.value)}
+                            placeholder="초대 대상자" />
+                        <input class="setup-input" value="회의 시작 시 자동 생성"
+                            aria-label="회의 코드" disabled />
+                    ` : html`
+                        <input class="setup-input" aria-label="회의 코드"
+                            value=${code} onInput=${e => setCode(e.target.value)}
+                            placeholder="회의 코드" />
+                        <input class="setup-input" aria-label="이름"
+                            value=${displayName} onInput=${e => setDisplayName(e.target.value)}
+                            placeholder="이름" />
+                    `}
+
+                    <p class="setup-error" role="alert">${error}</p>
+
+                    ${creating ? html`
+                        <div class="setup-create-actions">
+                            <label class="setup-toggle-row">
+                                <span>수어 사용 유무</span>
+                                <input type="checkbox" class="switch"
+                                    checked=${signEnabled}
+                                    onChange=${e => setSignEnabled(e.target.checked)} />
+                            </label>
+                            <button class="setup-start-btn setup-create-start-btn" type="submit">
+                                시작
+                            </button>
+                        </div>
+                    ` : html`
+                        <label class="setup-toggle-row">
+                            <span>수어 사용 유무</span>
+                            <input type="checkbox" class="switch"
+                                checked=${signEnabled}
+                                onChange=${e => setSignEnabled(e.target.checked)} />
+                        </label>
+                        <button class="setup-start-btn" type="submit">
+                            참가
+                        </button>
+                    `}
+                </form>
+            </section>
+
+            <section class="setup-card setup-preview-card">
+                <div class="setup-preview">
+                    ${mediaMode === "video"
+                        ? html`<video class="setup-preview-video" ref=${el => {
+                            videoRef.current = el;
+                            if (el && stream && el.srcObject !== stream) {
+                                el.srcObject = stream;
+                                el.play().catch(() => {});
+                            }
+                        }} autoplay muted playsInline></video>`
+                        : html`<div class="setup-audio-preview">오디오 미리듣기</div>`
+                    }
+                    <span class="setup-preview-label">화면 미리보기</span>
+                    <div class="setup-mode-switch">
+                        <button type="button"
+                            class=${mediaMode === "audio" ? "active" : ""}
+                            onClick=${() => setMediaMode("audio")}>오디오</button>
+                        <button type="button"
+                            class=${mediaMode === "video" ? "active" : ""}
+                            onClick=${() => setMediaMode("video")}>비디오</button>
+                    </div>
+                </div>
+
+                <label class="setup-device">
+                    <span class="sr-only">사용 오디오 선택</span>
+                    <select value=${audioId}
+                        onChange=${e => setAudioId(e.target.value)}>
+                        <option value="">사용 오디오 선택</option>
+                        ${audioDevices.map((d, i) => html`
+                            <option key=${d.deviceId || i} value=${d.deviceId}>
+                                ${d.label || `마이크 ${i + 1}`}
+                            </option>`)}
+                    </select>
+                </label>
+
+                <label class="setup-device">
+                    <span class="sr-only">사용 비디오 선택</span>
+                    <select value=${videoId}
+                        onChange=${e => setVideoId(e.target.value)}>
+                        <option value="">사용 비디오 선택</option>
+                        ${videoDevices.map((d, i) => html`
+                            <option key=${d.deviceId || i} value=${d.deviceId}>
+                                ${d.label || `카메라 ${i + 1}`}
+                            </option>`)}
+                    </select>
+                </label>
+            </section>
+        </div>
+    </main>`;
+}
+
+// ---------- 홈 ----------
+function Lobby({ user, onEnter, message }) {
     const [msg, setMsg] = useState("");
-    const [meetings, setMeetings] = useState(null);  // null: 불러오는 중, "error": 실패
+    const [meetings, setMeetings] = useState(null);
 
     const load = async () => {
         setMeetings(null);
@@ -298,73 +603,77 @@ function Lobby({ user, onEnter }) {
             setMeetings("error");
         }
     };
+
     useEffect(() => { load(); }, []);
 
-    const enter = async (c) => { const err = await onEnter(c); if (err) setMsg(err); };
-
-    const create = async () => {
+    const enter = async (code) => {
         setMsg("");
-        try {
-            const res = await api("/api/meetings", { method: "POST" });
-            enter((await res.json()).code);
-        } catch (err) {
-            setMsg("회의를 개설할 수 없습니다.");
-        }
-    };
-
-    const join = async (e) => {
-        e.preventDefault();
-        const c = code.trim();
-        setMsg("");
-        if (!c) { setMsg("회의 코드를 입력하세요."); return; }
-        try {
-            const res = await api(`/api/meetings/${encodeURIComponent(c)}`);
-            if (!res.ok) { setMsg("존재하지 않는 회의 코드입니다."); return; }
-            enter(c);
-        } catch (err) {
-            setMsg("서버에 연결할 수 없습니다.");
-        }
+        const err = await onEnter(code);
+        if (err) setMsg(err);
     };
 
     let list;
-    if (meetings === null) list = html`<p class="ml-empty">불러오는 중…</p>`;
-    else if (meetings === "error") list = html`<p class="ml-empty">목록을 불러오지 못했습니다. 새로고침을 눌러 다시 시도하세요.</p>`;
-    else if (!meetings.length) list = html`<p class="ml-empty">아직 열린 회의가 없어요. 새 회의를 시작해 보세요.</p>`;
-    else list = html`<ul class="ml">${meetings.map(m => html`
-        <li class="ml-row" key=${m.code}>
-            <span class=${"ml-live" + (m.live ? " on" : "")}>${m.live ? "진행 중" : "종료"}</span>
-            <span class="ml-code">${m.code}</span>
-            <span class="ml-host">개설자 ${m.host}</span>
-            <span class="ml-count">${m.participants}명 참여</span>
-            <button class="btn btn-line btn-sm" onClick=${() => enter(m.code)}>참여</button>
-        </li>`)}</ul>`;
+    if (meetings === null) {
+        list = html`<p class="ml-empty">불러오는 중…</p>`;
+    } else if (meetings === "error") {
+        list = html`<p class="ml-empty">목록을 불러오지 못했습니다. 새로고침을 눌러 다시 시도하세요.</p>`;
+    } else if (!meetings.length) {
+        list = html`<p class="ml-empty">아직 열린 회의가 없어요. 새 회의를 시작해 보세요.</p>`;
+    } else {
+        list = html`<ul class="ml">${meetings.map(m => html`
+            <li class="ml-row" key=${m.code}>
+                <span class=${"ml-live" + (m.live ? " on" : "")}>${m.live ? "진행 중" : "종료"}</span>
+                <span class="ml-code">${m.code}</span>
+                <span class="ml-host">개설자 ${m.host}</span>
+                <span class="ml-count">${m.participants}명 참여</span>
+                <button class="btn btn-line btn-sm" onClick=${() => enter(m.code)}>참여</button>
+            </li>`)}</ul>`;
+    }
 
     return html`
-    <main class="page">
-        <h1 class="greet">${user.name} 님, 안녕하세요</h1>
-        <p class="greet-sub">새 회의를 열거나, 받은 코드로 참여하세요.</p>
-        <div class="paths">
-            <section class="path path-new">
-                <h2>새 회의 시작</h2>
-                <p>방을 만들고 코드를 공유하면 바로 통화가 열립니다.</p>
-                <button class="btn btn-caption btn-block" onClick=${create}>새 회의 시작</button>
+    <main class="home-page">
+        <div class="home-dashboard">
+            <aside class="dashboard-panel schedule-panel">
+                <div class="dashboard-panel-heading">
+                    <span class="panel-kicker">MY SPACE</span>
+                    <h2>My Schedule</h2>
+                </div>
+                <div class="panel-blank" aria-label="일정 영역"></div>
+            </aside>
+
+            <section class="home-hero">
+                <div class="hero-decoration hero-decoration-one"></div>
+                <div class="hero-decoration hero-decoration-two"></div>
+                <div class="home-hero-content">
+                    <span class="home-eyebrow">SIGN LANGUAGE VIDEO CONFERENCE</span>
+                    <div class="home-logo">SORI<span>.</span></div>
+                    <h1>${user.name}님, 반갑습니다.</h1>
+                    <p>수어와 음성으로 서로를 이해하는<br/>새로운 소통을 시작해 보세요.</p>
+                </div>
+                <div class="home-hero-foot">COMMUNICATE WITHOUT BARRIERS</div>
             </section>
-            <section class="path">
-                <h2>코드로 참여</h2>
-                <p>받은 회의 코드를 입력하세요.</p>
-                <form class="join-row" onSubmit=${join}>
-                    <input class="code-input" aria-label="회의 코드" value=${code} onInput=${e => setCode(e.target.value)}
-                        placeholder="a1b2c3" autoCapitalize="off" spellCheck="false" />
-                    <button class="btn btn-primary" type="submit">참여</button>
-                </form>
-            </section>
+
+            <aside class="dashboard-panel notification-panel">
+                <div class="dashboard-panel-heading">
+                    <span class="panel-kicker">UPDATES</span>
+                    <h2>Notification</h2>
+                </div>
+                <div class="panel-blank" aria-label="알림 영역"></div>
+            </aside>
         </div>
-        <p class="msg" role="alert">${msg}</p>
-        <div class="section-head">
-            <h2>회의 목록</h2>
-            <button class="link-btn" onClick=${load}>새로고침</button>
-        </div>
-        ${list}
+
+        <div class="home-feedback" role="alert">${msg || message || ""}</div>
+
+        <section class="meeting-section">
+            <div class="section-head">
+                <div>
+                    <span class="panel-kicker">MEETING ROOM</span>
+                    <h2>회의 목록</h2>
+                </div>
+                <button class="link-btn" onClick=${load}>새로고침 ↻</button>
+            </div>
+            ${list}
+        </section>
     </main>`;
 }
 
@@ -659,15 +968,15 @@ function Room({ code, stream, user, onLeave }) {
 
 // ---------- 앱 ----------
 function App() {
-    const [user, setUser] = useState(null);          // {name, role}
-    const [screen, setScreen] = useState("lobby");   // lobby | mypage
-    const [room, setRoom] = useState(null);          // {code, stream}
+    const [user, setUser] = useState(null);
+    const [screen, setScreen] = useState("lobby");
+    const [room, setRoom] = useState(null);
     const [loginMsg, setLoginMsg] = useState("");
     const [restoring, setRestoring] = useState(!!authToken);  // 새로고침 뒤 저장된 토큰으로 로그인 복원 중
 
     const endSession = (message = "") => {
         setToken(null);
-        setUser(null); setRoom(null); setLoginMsg(message);
+        setUser(null); setRoom(null); setScreen("lobby"); setLoginMsg(message);
     };
     onExpired = endSession;
 
@@ -696,27 +1005,112 @@ function App() {
         return () => clearInterval(id);
     }, [user, room]);
 
-    // 카메라를 먼저 연다. 실패하면 원인을 담은 문구를 돌려줘 홈 화면에 보여 준다
-    const enterRoom = async (code) => {
+    // 회의 설정 화면에서 기존 서버 API를 이용해 회의를 시작한다.
+    const startConfiguredMeeting = async ({ stream, code, details }) => {
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-            setRoom({ code, stream });
+            let meetingCode = code;
+
+            if (screen === "create") {
+                const res = await api("/api/meetings", { method: "POST" });
+                if (!res.ok) return "회의를 개설할 수 없습니다.";
+
+                const data = await res.json();
+                meetingCode = data.code;
+            } else {
+                const res = await api(`/api/meetings/${encodeURIComponent(code)}`);
+                if (!res.ok) return "존재하지 않는 회의 코드입니다.";
+            }
+
+            prefs.signDefault = details.signEnabled;
+
+            const roomUser = {
+                ...user,
+                name: screen === "join"
+                    ? details.displayName.trim()
+                    : user.name
+            };
+
+            setRoom({
+                code: meetingCode,
+                stream,
+                roomUser
+            });
+
+            return true;
         } catch (err) {
-            // HTTPS가 아니면 브라우저가 카메라 API 자체를 막는다(localhost·127.0.0.1은 예외)
-            return !window.isSecureContext
-                ? "이 주소에서는 카메라를 쓸 수 없습니다. https:// 또는 http://localhost:8000 으로 접속하세요."
-                : err.name === "NotAllowedError" ? "카메라/마이크 권한이 필요합니다. 주소창의 카메라 아이콘에서 허용하세요."
-                : `카메라/마이크를 열 수 없습니다 (${err.name}). 다른 앱이 카메라를 쓰고 있는지 확인하세요.`;
+            return "서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
         }
     };
 
     if (restoring) return null;
-    if (!user) return html`<${Login} message=${loginMsg} onLogin=${u => { setUser(u); setScreen("lobby"); setLoginMsg(""); }} />`;
-    if (room) return html`<${Room} key=${room.code} code=${room.code} stream=${room.stream} user=${user}
-        onLeave=${() => { setRoom(null); setScreen("lobby"); }} />`;
+    if (!user) {
+        return html`<${Login} message=${loginMsg}
+            onLogin=${u => {
+                setUser(u);
+                setScreen("lobby");
+                setLoginMsg("");
+            }} />`;
+    }
+
+    if (room) {
+        return html`<${Room}
+            key=${room.code}
+            code=${room.code}
+            stream=${room.stream}
+            user=${room.roomUser || user}
+            onLeave=${() => {
+                setRoom(null);
+                setScreen("lobby");
+            }}
+        />`;
+    }
+
     return html`
-        <${Header} user=${user} screen=${screen} go=${setScreen} onLogout=${() => logout()} />
-        ${screen === "mypage" ? html`<${MyPage} user=${user} />` : html`<${Lobby} user=${user} onEnter=${enterRoom} />`}`;
+        <div class="app-shell">
+            <${Header}
+                user=${user}
+                screen=${screen}
+                go=${setScreen}
+                onLogout=${() => logout()}
+            />
+
+            ${screen === "mypage"
+                ? html`<${MyPage} user=${user} />`
+                : screen === "create" || screen === "join"
+                    ? html`<${MeetingSetup}
+                        key=${screen}
+                        mode=${screen}
+                        user=${user}
+                        onStart=${startConfiguredMeeting}
+                    />`
+                    : html`<${Lobby}
+                        user=${user}
+                        onEnter=${async code => {
+                            try {
+                                const res = await api(`/api/meetings/${encodeURIComponent(code)}`);
+                                if (!res.ok) return "존재하지 않는 회의 코드입니다.";
+
+                                const stream = await navigator.mediaDevices.getUserMedia({
+                                    video: true,
+                                    audio: true
+                                });
+
+                                setRoom({
+                                    code,
+                                    stream,
+                                    roomUser: user
+                                });
+                            } catch (err) {
+                                return "회의에 참가할 수 없습니다. 카메라·마이크 권한과 서버 연결을 확인해 주세요.";
+                            }
+                        }}
+                    />`
+            }
+
+            ${screen !== "mypage" ? html`
+                <${BottomNav} screen=${screen} go=${setScreen} />
+            ` : ""}
+        </div>`;
 }
 
 createRoot(document.getElementById("root")).render(html`<${App} />`);
