@@ -8,7 +8,7 @@ port = 8000
 model_runtime = "kernix"    # kernix | tflite. KERNIX를 못 쓰면(Intel 맥, 라이브러리 없음) tflite로 실행한다
 
 [models]
-load = ["v2.1", "asl"]      # 서버를 켤 때 올릴 모델. 프로젝트에 있는 모델: v1, v2, v2.1, asl (회의 화면은 v2.1·asl만 씀)
+load = ["v3", "v2.1", "asl"]  # 서버를 켤 때 올릴 모델. 프로젝트에 있는 모델: v1, v2, v2.1, v3, asl (회의 화면은 v2.1·v3·asl을, /recognition은 v3를 씀)
 
 [admin]
 emails = ["admin"]          # 관리자 페이지(/admin)를 볼 수 있는 계정 (로그인할 때 쓰는 아이디나 이메일)

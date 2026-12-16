@@ -50,4 +50,39 @@ print(f"녹화 {len(files)}개 중 첫 확정 글자가 맞은 것 {ok}개 ({ok 
 for line in wrong[:10]:
     print("  틀림", line)
 assert ok / len(files) >= 0.9, "서버 ASL 경로가 학습 프로젝트와 다르게 동작합니다"
+
+
+def spell(take, shift, seconds, fps=30):
+    """녹화를 앞뒤로 되풀이해 들고 있는 손. shift(t) = 옆으로 옮긴 거리(손바닥 길이 배수), None이면 손이 안 보임. → 나온 글자들"""
+    d = np.load(take, allow_pickle=False)
+    meta, out, state = json.loads(str(d["meta"])), "", main.new_state("asl")
+    w, h = meta["width"], meta["height"]
+    right, left = (np.concatenate([d[k], d[k][::-1]]) for k in ("right", "left"))
+    for i in range(int(seconds * fps)):
+        t, hands = i / fps, {}
+        for side, frames in (("right", right), ("left", left)):
+            hand = frames[i % len(frames)].copy()
+            dx = shift(t)
+            if dx is None:
+                hand[:] = np.nan
+            else:
+                hand[:, 0] += dx * np.linalg.norm(hand[9, :2] - hand[0, :2])
+            hands[side] = to_browser(hand, w, h)
+        out += main.process_hands({**hands, "w": w, "h": h}, state, t)["new"] or ""
+    return out
+
+
+def slide(start, sec, dist):
+    """start초부터 sec초 동안 천천히 출발해 천천히 멈추며 dist만큼 옮긴다"""
+    u = lambda t: min(max((t - start) / sec, 0), 1)
+    return lambda t: dist * u(t) ** 2 * (3 - 2 * u(t))
+
+
+L = sorted(glob.glob(str(DATA / "*" / "L" / "*.npz")))[0]
+assert spell(L, lambda t: 0, 3) == "L"                                   # 들고만 있으면 한 번
+assert spell(L, slide(1, .4, 1.2), 3) == "LL"                            # 옆으로 밀면 한 번 더
+assert spell(L, slide(1, .4, -1.2), 3, fps=12) == "LL"                   # 반대쪽, 느린 휴대폰
+assert spell(L, slide(0.5, 2, 1.2), 3) == "L"                            # 천천히 흔들리는 손은 아니다
+assert spell(L, lambda t: None if 1 <= t < 1.5 else 0, 3) == "LL"        # 손을 내렸다 다시 올리면 한 번 더
+assert spell(L, lambda t: None if 1 <= t < 1.1 else 0, 3) == "L"         # 검출이 잠깐 끊긴 것은 아니다
 print("OK")

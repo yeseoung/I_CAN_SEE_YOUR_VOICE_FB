@@ -1,0 +1,86 @@
+/* 세 페이지(app.html, admin.html, index.html)가 같이 쓰는 색·글꼴·타일·유리·버튼. 테마는 theme.js가 <html data-theme>로 정한다.
+   내용은 타일(.card)에 담는다. 배경 그래디언트가 비치고, 홈 가운데 타일만 불투명하다. 유리(.glass)는 내용 위에 떠 있는 막대에만 쓴다 */
+@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css");
+
+:root {
+    --font: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+    --blue: #0071E3;
+    --red: #D70015;
+    --card-alpha: 10%;    /* 타일: 투명도 90% */
+    --caption: #FFD43B;   /* 방송 자막의 노란색: 영상 위에서 가장 잘 읽힌다. 자막에만 쓴다 */
+}
+:root, [data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #000; --card: #1D1D1F;
+    --ink: #F5F5F7; --ink-2: #A1A1A6; --link: #2997FF;
+    --line: rgba(255, 255, 255, .14); --field-line: #6E6E73; --fill: rgba(255, 255, 255, .08); --fill-2: rgba(255, 255, 255, .16);
+    --live: #30D158; --danger: #FF6961; --warning: #FFB340;
+    --bar: rgba(44, 44, 47, .62); --bar-edge: rgba(255, 255, 255, .16);
+    --glow-1: rgba(0, 113, 227, .2); --glow-2: rgba(94, 92, 230, .17);
+    --name-1: #2997FF; --name-2: #9C9AFF;
+}
+[data-theme="light"] {
+    color-scheme: light;
+    --ground: #F5F5F7; --card: #FFF;
+    --ink: #1D1D1F; --ink-2: #5F5F64; --link: #0066CC;
+    --line: rgba(0, 0, 0, .12); --field-line: #86868B; --fill: rgba(0, 0, 0, .05); --fill-2: rgba(0, 0, 0, .1);
+    --live: #007D2B; --danger: #D70015; --warning: #8A4B00;
+    --bar: rgba(255, 255, 255, .66); --bar-edge: rgba(0, 0, 0, .1);
+    --glow-1: rgba(0, 113, 227, .09); --glow-2: rgba(94, 92, 230, .08);
+    --name-1: #0071E3; --name-2: #5E5CE6;
+}
+
+* { box-sizing: border-box; }
+html { background: var(--ground); }
+body {
+    margin: 0; min-height: 100vh; color: var(--ink); font-family: var(--font);
+    -webkit-font-smoothing: antialiased; font-feature-settings: "tnum";
+}
+/* 배경 그래디언트: 두 빛이 아주 천천히 움직인다. transform만 바꿔 다시 그리지 않는다 */
+body::before, body::after { content: ""; position: fixed; z-index: -1; width: 110vmax; height: 110vmax; pointer-events: none; }
+body::before { top: -60vmax; left: -35vmax; background: radial-gradient(closest-side, var(--glow-1), transparent); animation: drift 48s ease-in-out infinite alternate; }
+body::after { bottom: -65vmax; right: -35vmax; background: radial-gradient(closest-side, var(--glow-2), transparent); animation: drift 62s ease-in-out infinite alternate-reverse; }
+@keyframes drift { to { transform: translate(28vmax, 14vmax) scale(1.15); } }
+/* 손을 인식하는 화면은 멈춰 둔다: 유리 막대의 흐림까지 매번 다시 계산해 인식이 느려진다 */
+body:has(.room, .camera-container)::before, body:has(.room, .camera-container)::after { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { body::before, body::after { animation: none; } }
+
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
+
+.card { position: relative; background: color-mix(in srgb, var(--card) var(--card-alpha), transparent); box-shadow: inset 0 0 0 1px var(--line); border-radius: 28px; }
+.home-page .card { --card-alpha: 20%; }  /* 홈: 투명도 80%, 가운데만 불투명 */
+.home-page .home-hero { background: var(--card); box-shadow: none; }
+.glass {
+    position: relative; background: var(--bar); box-shadow: inset 0 0 0 1px var(--bar-edge), 0 8px 32px rgba(0, 0, 0, .16);
+    -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8);
+}
+
+/* 파란 면 = 주된 동작, 파란 테두리 = 그다음 동작, 회색 면(.btn-plain) = 도구 */
+.btn {
+    appearance: none; border: 0; border-radius: 980px; min-height: 46px; padding: 0 22px;
+    font-weight: 400; font-size: 17px; line-height: 1.2; white-space: nowrap; text-decoration: none;
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+    background: transparent; color: var(--link); box-shadow: inset 0 0 0 1px var(--link);
+    transition: background .2s, color .2s, filter .2s;
+}
+.btn:hover { background: var(--blue); color: #fff; box-shadow: none; }
+.btn:active { filter: brightness(.9); }
+.btn:disabled { opacity: .42; cursor: default; }
+.btn svg { width: 18px; height: 18px; flex: none; }
+.btn-primary { background: var(--blue); color: #fff; box-shadow: none; }
+.btn-primary:hover { filter: brightness(1.1); }
+.btn-plain { background: var(--fill); color: var(--ink); box-shadow: none; }
+.btn-plain:hover { background: var(--fill-2); color: var(--ink); }
+
+/* 테마 버튼: 다크에서는 해, 라이트에서는 달 */
+.theme-toggle { flex: none; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: transparent; display: inline-grid; place-items: center; transition: background .18s; }
+.theme-toggle:hover { background: var(--fill-2); }
+.theme-toggle::before {
+    content: ""; width: 20px; height: 20px; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat;
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='4.2'/%3E%3Cpath d='M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4'/%3E%3C/svg%3E");
+}
+[data-theme="light"] .theme-toggle::before {
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M20 14.2A8.2 8.2 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2Z'/%3E%3C/svg%3E");
+}

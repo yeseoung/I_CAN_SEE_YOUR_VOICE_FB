@@ -2,13 +2,16 @@
 import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.1.1/vision_bundle.mjs";
 
 const W = 640;
+// 답을 기다리지 않고 이어 보낼 프레임 수. 한 장씩 주고받으면 인터넷 왕복 시간만큼 느려져 휴대폰에서는 인식이 안 된다
+export const MAX_IN_FLIGHT = 3;
 const fileset = FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.1.1/wasm");
 
 export async function createHandTracker() {
     const landmarker = await HandLandmarker.createFromOptions(await fileset, {
         baseOptions: { modelAssetPath: "/models/hand_landmarker.task" },
         runningMode: "VIDEO",
-        numHands: 2,
+        // 2면 한 손만 보여도 나머지 손을 찾느라 매 프레임 두 배 느리다. 휴대폰은 느려서 한 손만 찾는다 (두 손이 보여도 더 높은 손을 고르지 못한다)
+        numHands: matchMedia("(pointer: coarse)").matches ? 1 : 2,
         // 예전 서버 검출기 설정 그대로 (min_detection_confidence=0.3)
         minHandDetectionConfidence: 0.3,
         minHandPresenceConfidence: 0.3,

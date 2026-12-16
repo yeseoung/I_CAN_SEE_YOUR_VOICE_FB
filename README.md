@@ -116,7 +116,7 @@ uv run python tests/webcam_compare.py [camera index or video file]
 | `server.name` | `SORI` | Title of the admin page |
 | `server.host`, `server.port` | `127.0.0.1`, `8000` | Address `tools/run_server.sh` listens on (`HOST`, `PORT` override) |
 | `server.model_runtime` | `tflite` | `kernix` or `tflite` (`MODEL_RUNTIME` overrides). If KERNIX can't run (not Apple Silicon, or no built library), the server falls back to TFLite and says so in the log |
-| `models.load` | `["v2.1", "asl"]` | Models loaded at startup (any of `v1`, `v2`, `v2.1`, `asl`). An unknown name stops the server with an error |
+| `models.load` | `["v3", "v2.1", "asl"]` | Models loaded at startup (any of `v1`, `v2`, `v2.1`, `v3`, `asl`). An unknown name stops the server with an error |
 | `admin.emails` | none | Accounts that can open the admin page |
 | `admin.refresh_seconds` | `2` | Admin page refresh interval |
 
@@ -130,13 +130,15 @@ uv run python tests/webcam_compare.py [camera index or video file]
 | `KERNIX_ROOT` | `../../KERNIX` (relative to the repo root) | Path to a KERNIX checkout (KERNIX mode only) |
 | `KNX_PATH` | `src/model_api_test/models/multi_hand_gesture_classifier_old.knx` | Model file for KERNIX mode |
 
-### Choosing the fingerspelling model (v1 / v2 / v2.1 / ASL)
+### Choosing the fingerspelling model (v1 / v2 / v2.1 / v3 / ASL)
 
-In a meeting, the call toolbar offers one model, **V2**. Press **Tab** (or click the language button next to it) to switch between Korean (server model `v2.1`) and English ASL letters A–Z (server model `asl`). Shift+Tab still moves keyboard focus, and Tab works normally inside text fields and menus. Switching reconnects recognition with the other model. A caption fades out after 3 seconds without a new letter and is then cleared; press **Esc twice** quickly to clear your caption right away. English letters are added to the caption as typed, and any Korean syllable being composed is finished first.
+In a meeting, the call toolbar offers two Korean models: **V2** (server model `v2.1`, default) and **V3** (server model `v3`). Press **Tab** (or click the language button next to it) to switch between Korean and English ASL letters A–Z (server model `asl`, the same for both). Shift+Tab still moves keyboard focus, and Tab works normally inside text fields and menus. Switching reconnects recognition with the other model. A caption fades out after 3 seconds without a new letter and is then cleared; press **Esc twice** quickly to clear your caption right away. English letters are added to the caption as typed, and any Korean syllable being composed is finished first.
 
-The ASL model (`models/asl_classifier.{tflite,knx}`) comes from the training project's `models/asl` (2026-12-10). It uses the same hand choice, 75 features and confirmation rule (3 times with confidence ≥ 0.8) as v2, but takes a single frame instead of 10, because it was trained on photos. `tests/test_asl.py` runs that project's recorded ASL clips through the server.
+The ASL model (`models/asl_classifier.{tflite,knx}`) comes from the training project's `models/asl` (2026-12-17). It uses the same hand choice, 75 features and confirmation rule (3 times with confidence ≥ 0.8) as v2, but takes a single frame instead of 10, because it was trained on photos. To spell a double letter (HELLO), slide the hand sideways by about one palm length while holding the letter, or lower the hand for 0.3 s and raise it again (`slid()` and `SLIDE`…`REGRAB_SEC` in `main.py`). `tests/test_asl.py` runs that project's recorded ASL clips through the server.
 
-Only the models in `config.toml` `[models] load` (default `v2.1` and `asl`) are loaded at startup, all on the same `MODEL_RUNTIME`; `/ws/sign?model=` refuses any other. The v1 and v2 files stay in `models/` and can be loaded again by adding them to that list. The single-user demo (`/recognition`) uses v2.1. Letters are confirmed with the same rule as the training project's local webcam test (`webcam_test_model_1.py`, `LetterStabilizer`): predictions below the threshold are skipped, and a letter is confirmed when the last 3 recorded predictions are that letter. Holding the same letter confirms it only once. The thresholds are in `MODELS` in `src/model_api_test/main.py`; `tests/test_confirm.py` checks the rule against that project's code.
+v3 (2026-12-16) has the same 31 letters, hand choice and 75 features as v2.1, but classifies a single frame with the same kind of dense network as the ASL model, so it does not wait for 10 frames. Because it reacts to every frame, a letter must also be held for 0.25 s (`hold` in `MODELS`); otherwise shapes passed on the way to another letter would be confirmed. Spell one letter at a time with v3: fast continuous spelling loses letters.
+
+Only the models in `config.toml` `[models] load` (default `v3`, `v2.1` and `asl`) are loaded at startup, all on the same `MODEL_RUNTIME`; `/ws/sign?model=` refuses any other. The v1 and v2 files stay in `models/` and can be loaded again by adding them to that list. The single-user demo (`/recognition`) uses v3. Letters are confirmed with the same rule as the training project's local webcam test (`webcam_test_model_1.py`, `LetterStabilizer`): predictions below the threshold are skipped, and a letter is confirmed when the last 3 recorded predictions are that letter. Holding the same letter confirms it only once. The thresholds are in `MODELS` in `src/model_api_test/main.py`; `tests/test_confirm.py` checks the rule against that project's code.
 
 | | v1 (default) | v2 / v2.1 |
 |---|---|---|
@@ -205,9 +207,13 @@ src/model_api_test/
 │   ├── multi_hand_gesture_classifier_old.knx # The same classifier for KERNIX mode
 │   ├── multi_hand_gesture_classifier.knx     # Classifier retrained on 2026-11-05 (KNX_PATH)
 │   ├── multi_hand_gesture_classifier_v2.*    # v2 classifier (2026-11-17), .tflite and .knx
-│   └── multi_hand_gesture_classifier_v2_1.*  # v2.1 classifier (2026-11-19), .tflite and .knx
+│   ├── multi_hand_gesture_classifier_v2_1.*  # v2.1 classifier (2026-11-19), .tflite and .knx
+│   ├── multi_hand_gesture_classifier_v3.*    # v3 single-frame classifier (2026-12-16), .tflite and .knx
+│   └── asl_classifier.*                      # English A–Z classifier (2026-12-17), .tflite and .knx
 └── static/
     ├── hands.js            # In-browser hand landmark detection shared by both pages
+    ├── theme.css           # Colors (dark default, light), font, tiles, glass bars and buttons shared by all three pages
+    ├── theme.js            # Picks the saved theme before first paint; handles the theme buttons
     ├── app.html            # Meeting app page: styles and import map (React from esm.sh, no build step)
     ├── app.js              # Meeting app in React + htm (login, meeting list, WebRTC, captions)
     ├── hangul.js           # Jamo-to-syllable composer; self-check: `node src/model_api_test/static/hangul.js`

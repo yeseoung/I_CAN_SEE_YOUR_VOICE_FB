@@ -11,12 +11,13 @@ if (location.search.includes("selftest")) selftest();
 const SPACE_MS = 1500;  // 손을 이만큼 내리고 있으면 띄어쓰기
 const CAPTION_IDLE_MS = 3000;  // 자막에 새 글자가 이만큼 없으면 흐려지기 시작한다
 const CAPTION_FADE_MS = 1000;  // 흐려져 사라지는 시간 (app.html .caption.fading의 transition과 같게)
+const NO_HAND_MS = 3000;       // 손이 이만큼 안 보이면 안내를 띄운다
 const ESC_TWICE_MS = 500;      // Esc를 이 시간 안에 두 번 누르면 내 자막 지우기
 const RTC_CONFIG = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
 const actionsRe = /^[ㄱ-ㅎㅏ-ㅣA-Z]$/;  // 자모 또는 영어 대문자 한 글자만 자막에 추가
-const MODELS = [["v2", "V2"]];
-// V2는 Tab으로 한글/영어를 바꾼다: 한글은 서버의 v2.1(가장 최근 v2 가중치), 영어는 asl(ASL 알파벳)
-const V2_SERVER_MODEL = { ko: "v2.1", en: "asl" };
+const MODELS = [["v2", "V2"], ["v3", "V3"]];
+// Tab으로 한글/영어를 바꾼다. 한글은 V2면 서버의 v2.1(10프레임), V3면 v3(1프레임, 더 빠름), 영어는 둘 다 asl(ASL 알파벳)
+const SERVER_MODEL = { v2: { ko: "v2.1", en: "asl" }, v3: { ko: "v3", en: "asl" } };
 const wsBase = () => `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`;
 
 const prefs = {
@@ -27,11 +28,11 @@ const prefs = {
 };
 
 // 손 검출은 브라우저에서 하고 서버에는 랜드마크만 보낸다
-let tracker = null;
+let tracker = null, trackerError = "", maxInFlight = 1;
 import("/static/hands.js")
-    .then(m => m.createHandTracker())
+    .then(m => { maxInFlight = m.MAX_IN_FLIGHT; return m.createHandTracker(); })
     .then(t => { tracker = t; })
-    .catch(error => console.error("손 검출기 로드 실패:", error));
+    .catch(error => { trackerError = String(error?.message || error); console.error("손 검출기 로드 실패:", error); });
 
 // 탭마다 메모리에만 둔다: 탭 두 개로 다른 계정 로그인 가능
 // sessionStorage도 탭마다 따로라서 유지되고, 새로고침해도 남는다
@@ -55,6 +56,37 @@ async function api(path, opts = {}) {
     return res;
 }
 
+// 홈에 돌아올 때 "불러오는 중"으로 깜빡이지 않게 마지막 회의 목록을 먼저 보여 준다 (로그아웃하면 지운다)
+let lastMeetings = null;
+
+// 누르면 theme.js가 테마를 바꾼다
+const themeToggle = html`<button type="button" class="theme-toggle" data-theme-toggle aria-label="밝은 화면 / 어두운 화면 전환" title="화면 밝기 전환"></button>`;
+
+// 리퀴드 글라스: 유리 막대의 가장자리에서 뒤 화면이 렌즈처럼 휜다. 막대 크기에 맞춘 굴절 지도(빨강=가로, 파랑=세로, 회색=그대로)를 만들어 쓴다.
+// backdrop-filter의 url()은 Chromium만 그리므로, 다른 브라우저는 theme.css .glass의 흐림만 쓴다
+let lensCount = 0;
+function lens(el) {
+    if (!el || !navigator.userAgentData) return;
+    const id = `lens-${++lensCount}`, holder = document.createElement("div");
+    holder.style.cssText = "position:absolute;width:0;height:0;overflow:hidden";
+    document.body.append(holder);
+    const resize = new ResizeObserver(() => {
+        const w = el.offsetWidth, h = el.offsetHeight, r = h / 2, rim = 9;
+        const map = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><defs>
+            <linearGradient id="x"><stop stop-color="#000"/><stop offset="1" stop-color="#f00"/></linearGradient>
+            <linearGradient id="y" x2="0" y2="1"><stop stop-color="#000"/><stop offset="1" stop-color="#00f"/></linearGradient></defs>
+            <rect width="${w}" height="${h}" fill="url(#x)"/><rect width="${w}" height="${h}" fill="url(#y)" style="mix-blend-mode:screen"/>
+            <rect x="${rim}" y="${rim}" width="${w - 2 * rim}" height="${h - 2 * rim}" rx="${r - rim}" fill="#800080" style="filter:blur(${rim / 2}px)"/></svg>`;
+        holder.innerHTML = `<svg><filter id="${id}" filterUnits="userSpaceOnUse" x="0" y="0" width="${w}" height="${h}" color-interpolation-filters="sRGB">
+            <feImage href="data:image/svg+xml,${encodeURIComponent(map)}" x="0" y="0" width="${w}" height="${h}" result="map"/>
+            <feDisplacementMap in="SourceGraphic" in2="map" scale="-56" xChannelSelector="R" yChannelSelector="B"/></filter></svg>`;
+        el.style.backdropFilter = `blur(7px) url(#${id}) saturate(1.3)`;
+    });
+    resize.observe(el);
+    return () => { resize.disconnect(); holder.remove(); };
+}
+
+const SLOGAN = html`수어사용자와 비수어사용자의 글로벌 협업을 위한 플랫폼 <span class="slogan-name">SORI</span>`;
 const initial = (name) => (name?.[0] || "U").toUpperCase();
 
 
@@ -108,17 +140,18 @@ function Register({ onBack }) {
 
     return html`
         <main class="login">
+        ${themeToggle}
             <section class="login-hero">
                 <div class="wordmark">SORI</div>
                 <div class="hero-body">
-                    <h1>손으로 말하면<br />자막으로 전해집니다</h1>
+                    <h1>${SLOGAN}</h1>
                     <p>지문자를 실시간으로 한글 자막으로 바꿔 주는 1:1 화상회의입니다.</p>
                 </div>
                 <div class="hero-foot">손 모양 인식은 내 브라우저에서, 글자 판별은 서버에서 합니다.</div>
             </section>
 
             <section class="login-panel">
-                <div class="login-box">
+                <div class="login-box card">
                     <h2>회원가입</h2>
                     <p class="lead">SORI 계정을 만들어 서비스를 이용해 보세요.</p>
 
@@ -146,7 +179,7 @@ function Register({ onBack }) {
                     </form>
 
                     <p class="msg" role="status">${msg}</p>
-                    <button type="button" class="btn btn-line btn-block" onClick=${onBack}>
+                    <button type="button" class="btn btn-block" onClick=${onBack}>
                         로그인으로 돌아가기
                     </button>
                 </div>
@@ -195,21 +228,18 @@ function Login({ message, onLogin }) {
 
     return html`
     <main class="login">
+        ${themeToggle}
         <section class="login-hero">
             <div class="wordmark">SORI</div>
             <div class="hero-body">
-                <h1>손으로 말하면<br />자막으로 전해집니다</h1>
+                <h1>${SLOGAN}</h1>
                 <p>지문자를 실시간으로 한글 자막으로 바꿔 주는 1:1 화상회의입니다.</p>
-                <div class="demo-tile" aria-hidden="true">
-                    <span class="demo-name">상대방</span>
-                    <p class="caption demo-caption">수어<span class="demo-swap"><span class="composing f1">ㄹ</span><span class="composing f2">로</span></span></p>
-                </div>
             </div>
             <div class="hero-foot">손 모양 인식은 내 브라우저에서, 글자 판별은 서버에서 합니다.</div>
         </section>
 
         <section class="login-panel">
-            <div class="login-box">
+            <div class="login-box card">
                 <h2>로그인</h2>
                 <p class="lead">회의를 열거나 코드로 참여하려면 로그인하세요.</p>
                 <form onSubmit=${submit}>
@@ -241,7 +271,7 @@ function Login({ message, onLogin }) {
 
     <button
         type="button"
-        class="btn btn-line btn-block"
+        class="btn btn-block"
         onClick=${() => setShowRegister(true)}
     >
         회원가입
@@ -249,8 +279,8 @@ function Login({ message, onLogin }) {
 </form>
                 <p class=${"msg" + (msg.info ? " info" : "")} role="status">${msg.text}</p>
                 <div class="sep">또는</div>
-                <div class="social">
-                    <button type="button" class="btn btn-line btn-block" onClick=${() => social("Google")}>
+                <div>
+                    <button type="button" class="btn btn-plain btn-block" onClick=${() => social("Google")}>
                         <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
                         Google로 계속하기
                     </button>
@@ -267,18 +297,19 @@ function Login({ message, onLogin }) {
 // ---------- 로그인 이후 공통 헤더 ----------
 function Header({ user, screen, go, onLogout }) {
     return html`
-    <header class="appbar">
+    <header class="appbar glass" ref=${lens}>
         <div class="appbar-inner">
             <button class="wordmark wordmark-btn" onClick=${() => go("lobby")}>SORI</button>
             <div class="header-actions">
-                <button class="header-action header-create" onClick=${() => go("create")}>빠른 회의 개설</button>
-                <button class="header-action header-join" onClick=${() => go("join")}>회의 참가</button>
+                <button class="btn btn-primary header-action" onClick=${() => go("create")}><span><span class="wide">빠른 </span>회의 개설</span></button>
+                <button class="btn header-action" onClick=${() => go("join")}>회의 참가</button>
+                ${themeToggle}
                 <button class=${"header-profile" + (screen === "mypage" ? " active" : "")}
                     onClick=${() => go("mypage")}>
                     <span class="avatar">${initial(user.name)}</span>
                     <span class="header-profile-name">${user.name}</span>
                 </button>
-                ${user.role === "admin" && html`<a class="navlink header-logout" href="/admin">관리자</a>`}
+                ${user.role === "admin" && html`<a class="header-logout" href="/admin">관리자</a>`}
                 <button class="link-btn header-logout" onClick=${onLogout}>로그아웃</button>
             </div>
         </div>
@@ -291,13 +322,13 @@ function BottomNav({ screen, go }) {
 
     return html`
     <nav class="bottom-nav" aria-label="주요 화면 이동">
-        <div class="bottom-nav-track">
+        <div class="bottom-nav-track glass" ref=${lens}>
             <div class="bottom-nav-slider" style=${{ transform: `translateX(${active * 100}%)` }}></div>
-            <button class=${"bottom-nav-item" + (active === 0 ? " selected" : "")}
+            <button class=${"bottom-nav-item" + (active === 0 ? " selected" : "")} aria-current=${active === 0 ? "page" : null}
                 onClick=${() => go("create")}>빠른 회의 개설</button>
-            <button class=${"bottom-nav-item" + (active === 1 ? " selected" : "")}
+            <button class=${"bottom-nav-item" + (active === 1 ? " selected" : "")} aria-current=${active === 1 ? "page" : null}
                 onClick=${() => go("lobby")}>홈</button>
-            <button class=${"bottom-nav-item" + (active === 2 ? " selected" : "")}
+            <button class=${"bottom-nav-item" + (active === 2 ? " selected" : "")} aria-current=${active === 2 ? "page" : null}
                 onClick=${() => go("join")}>회의 참가</button>
         </div>
     </nav>`;
@@ -322,6 +353,9 @@ function MeetingSetup({ mode, user, onStart, onBack }) {
     const streamRef = useRef(null);
     const audioContextRef = useRef(null);
     const transferred = useRef(false);
+
+    // 개설 ↔ 참가를 오가도 카메라는 켜 둔 채 이어 쓴다. 입력 오류만 지우고, 카메라 오류(stream 없음)는 남긴다
+    useEffect(() => { if (stream) setError(""); }, [mode]);
 
     useEffect(() => {
         let cancelled = false;
@@ -482,90 +516,74 @@ function MeetingSetup({ mode, user, onStart, onBack }) {
     return html`
     <main class="setup-page">
         <div class="setup-layout">
-            <section class="setup-card setup-form-card">
-                <h1>${creating ? "회의 세부사항을 입력하세요." : "간편하게 회의에 참가하세요."}</h1>
+            <section class="setup-card card" key=${mode}>
+                <h1>${creating ? "회의 세부사항을 입력하세요" : "간편하게 회의에 참가하세요"}</h1>
 
                 <form onSubmit=${start} class="setup-form">
                     ${creating ? html`
-                        <input class="setup-input" type="date"
-                            aria-label="회의 일정" value=${meetingDate}
-                            onChange=${e => setMeetingDate(e.target.value)}
-                            placeholder="회의 일정" />
-                        <input class="setup-input" aria-label="회의 제목"
-                            value=${meetingTitle}
-                            onInput=${e => setMeetingTitle(e.target.value)}
-                            placeholder="회의 제목" />
-                        <input class="setup-input" aria-label="초대 대상자"
-                            value=${inviteTarget}
-                            onInput=${e => setInviteTarget(e.target.value)}
-                            placeholder="초대 대상자" />
-                        <input class="setup-input" value="회의 시작 시 자동 생성"
-                            aria-label="회의 코드" disabled />
+                        <label class="field"><span>회의 일정</span>
+                            <input type="date" value=${meetingDate}
+                                onChange=${e => setMeetingDate(e.target.value)} /></label>
+                        <label class="field"><span>회의 제목</span>
+                            <input value=${meetingTitle}
+                                onInput=${e => setMeetingTitle(e.target.value)} /></label>
+                        <label class="field"><span>초대 대상자</span>
+                            <input value=${inviteTarget}
+                                onInput=${e => setInviteTarget(e.target.value)} /></label>
+                        <label class="field"><span>회의 코드</span>
+                            <input value="회의 시작 시 자동 생성" disabled /></label>
                     ` : html`
-                        <input class="setup-input" aria-label="회의 코드"
-                            value=${code} onInput=${e => setCode(e.target.value)}
-                            placeholder="회의 코드" />
-                        <input class="setup-input" aria-label="이름"
-                            value=${displayName} onInput=${e => setDisplayName(e.target.value)}
-                            placeholder="이름" />
+                        <label class="field"><span>회의 코드</span>
+                            <input value=${code} onInput=${e => setCode(e.target.value)}
+                                placeholder="6자리 코드" autoComplete="off" /></label>
+                        <label class="field"><span>이름</span>
+                            <input value=${displayName} onInput=${e => setDisplayName(e.target.value)} /></label>
                     `}
 
                     <p class="setup-error" role="alert">${error}</p>
 
-                    ${creating ? html`
-                        <div class="setup-create-actions">
-                            <label class="setup-toggle-row">
-                                <span>수어 사용 유무</span>
-                                <input type="checkbox" class="switch"
-                                    checked=${signEnabled}
-                                    onChange=${e => setSignEnabled(e.target.checked)} />
-                            </label>
-                            <button class="setup-start-btn setup-create-start-btn" type="submit">
-                                시작
-                            </button>
-                        </div>
-                    ` : html`
+                    <div class="setup-actions">
                         <label class="setup-toggle-row">
-                            <span>수어 사용 유무</span>
+                            <span>수어 자막 사용</span>
                             <input type="checkbox" class="switch"
                                 checked=${signEnabled}
                                 onChange=${e => setSignEnabled(e.target.checked)} />
                         </label>
-                        <button class="setup-start-btn" type="submit">
-                            참가
+                        <button class="btn btn-primary setup-start-btn" type="submit">
+                            ${creating ? "시작" : "참가"}
                         </button>
-                    `}
+                    </div>
                 </form>
             </section>
 
-            <section class="setup-card setup-preview-card">
+            <section class="setup-card setup-preview-card card">
                 <div class="setup-preview">
-                    ${mediaMode === "video"
-                        ? html`<video class="setup-preview-video" ref=${el => {
+                    <div class="setup-preview-note">
+                        ${mediaMode === "audio" ? "마이크 소리를 들려주는 중" : stream ? "" : error ? "카메라를 사용할 수 없어요" : "카메라를 켜는 중…"}
+                    </div>
+                    ${mediaMode === "video" && html`<video class="setup-preview-video" ref=${el => {
                             videoRef.current = el;
                             if (el && stream && el.srcObject !== stream) {
                                 el.srcObject = stream;
                                 el.play().catch(() => {});
                             }
-                        }} autoplay muted playsInline></video>`
-                        : html`<div class="setup-audio-preview">오디오 미리듣기</div>`
-                    }
-                    <span class="setup-preview-label">화면 미리보기</span>
+                        }} onPlaying=${e => e.target.classList.add("playing")} autoplay muted playsInline></video>`}
+                    <span class="tile-name">화면 미리보기</span>
                     <div class="setup-mode-switch">
                         <button type="button"
-                            class=${mediaMode === "audio" ? "active" : ""}
+                            class=${mediaMode === "audio" ? "active" : ""} aria-pressed=${mediaMode === "audio"}
                             onClick=${() => setMediaMode("audio")}>오디오</button>
                         <button type="button"
-                            class=${mediaMode === "video" ? "active" : ""}
+                            class=${mediaMode === "video" ? "active" : ""} aria-pressed=${mediaMode === "video"}
                             onClick=${() => setMediaMode("video")}>비디오</button>
                     </div>
                 </div>
 
-                <label class="setup-device">
-                    <span class="sr-only">사용 오디오 선택</span>
+                <label class="field">
+                    <span>마이크</span>
                     <select value=${audioId}
                         onChange=${e => setAudioId(e.target.value)}>
-                        <option value="">사용 오디오 선택</option>
+                        <option value="">기본 마이크</option>
                         ${audioDevices.map((d, i) => html`
                             <option key=${d.deviceId || i} value=${d.deviceId}>
                                 ${d.label || `마이크 ${i + 1}`}
@@ -573,11 +591,11 @@ function MeetingSetup({ mode, user, onStart, onBack }) {
                     </select>
                 </label>
 
-                <label class="setup-device">
-                    <span class="sr-only">사용 비디오 선택</span>
+                <label class="field">
+                    <span>카메라</span>
                     <select value=${videoId}
                         onChange=${e => setVideoId(e.target.value)}>
-                        <option value="">사용 비디오 선택</option>
+                        <option value="">기본 카메라</option>
                         ${videoDevices.map((d, i) => html`
                             <option key=${d.deviceId || i} value=${d.deviceId}>
                                 ${d.label || `카메라 ${i + 1}`}
@@ -592,13 +610,12 @@ function MeetingSetup({ mode, user, onStart, onBack }) {
 // ---------- 홈 ----------
 function Lobby({ user, onEnter, message }) {
     const [msg, setMsg] = useState("");
-    const [meetings, setMeetings] = useState(null);
+    const [meetings, setMeetings] = useState(lastMeetings);
 
     const load = async () => {
-        setMeetings(null);
         try {
             const res = await api("/api/meetings");
-            setMeetings((await res.json()).meetings || []);
+            setMeetings(lastMeetings = (await res.json()).meetings || []);
         } catch (e) {
             setMeetings("error");
         }
@@ -626,51 +643,35 @@ function Lobby({ user, onEnter, message }) {
                 <span class="ml-code">${m.code}</span>
                 <span class="ml-host">개설자 ${m.host}</span>
                 <span class="ml-count">${m.participants}명 참여</span>
-                <button class="btn btn-line btn-sm" onClick=${() => enter(m.code)}>참여</button>
+                <button class="btn btn-sm" onClick=${() => enter(m.code)}>참여</button>
             </li>`)}</ul>`;
     }
 
     return html`
     <main class="home-page">
         <div class="home-dashboard">
-            <aside class="dashboard-panel schedule-panel">
-                <div class="dashboard-panel-heading">
-                    <span class="panel-kicker">MY SPACE</span>
-                    <h2>My Schedule</h2>
-                </div>
-                <div class="panel-blank" aria-label="일정 영역"></div>
+            <aside class="dashboard-panel schedule-panel card">
+                <h2>내 일정</h2>
+                <p class="panel-empty">표시할 일정이 없어요</p>
             </aside>
 
-            <section class="home-hero">
-                <div class="hero-decoration hero-decoration-one"></div>
-                <div class="hero-decoration hero-decoration-two"></div>
-                <div class="home-hero-content">
-                    <span class="home-eyebrow">SIGN LANGUAGE VIDEO CONFERENCE</span>
-                    <div class="home-logo">SORI<span>.</span></div>
-                    <h1>${user.name}님, 반갑습니다.</h1>
-                    <p>수어와 음성으로 서로를 이해하는<br/>새로운 소통을 시작해 보세요.</p>
-                </div>
-                <div class="home-hero-foot">COMMUNICATE WITHOUT BARRIERS</div>
+            <section class="home-hero card">
+                <h1>${SLOGAN}</h1>
+                <p><span class="avatar" aria-hidden="true">${initial(user.name)}</span>${user.name}님 환영합니다.</p>
             </section>
 
-            <aside class="dashboard-panel notification-panel">
-                <div class="dashboard-panel-heading">
-                    <span class="panel-kicker">UPDATES</span>
-                    <h2>Notification</h2>
-                </div>
-                <div class="panel-blank" aria-label="알림 영역"></div>
+            <aside class="dashboard-panel notification-panel card">
+                <h2>알림</h2>
+                <p class="panel-empty">새 알림이 없어요</p>
             </aside>
         </div>
 
         <div class="home-feedback" role="alert">${msg || message || ""}</div>
 
-        <section class="meeting-section">
+        <section class="meeting-section card">
             <div class="section-head">
-                <div>
-                    <span class="panel-kicker">MEETING ROOM</span>
-                    <h2>회의 목록</h2>
-                </div>
-                <button class="link-btn" onClick=${load}>새로고침 ↻</button>
+                <h2>회의 목록</h2>
+                <button class="link-btn" onClick=${() => { setMeetings(null); load(); }}>새로고침</button>
             </div>
             ${list}
         </section>
@@ -681,9 +682,16 @@ function Lobby({ user, onEnter, message }) {
 function MyPage({ user }) {
     const [signDefault, setSignDefault] = useState(prefs.signDefault);
     const toggle = (e) => { prefs.signDefault = e.target.checked; setSignDefault(e.target.checked); };
+    const [joined, setJoined] = useState("불러오는 중…");
+    useEffect(() => {
+        api("/api/me")
+            .then(res => res.json())
+            .then(d => setJoined(new Date(d.user.created_at).toLocaleDateString("ko-KR")))
+            .catch(() => setJoined("불러오지 못했습니다"));
+    }, []);
     const kind = user.role === "admin" ? "관리자 계정" : "사용자 계정";
     return html`
-    <main class="page page-narrow">
+    <main class="page">
         <h1 class="page-title">마이페이지</h1>
         <section class="profile">
             <span class="avatar avatar-lg" aria-hidden="true">${initial(user.name)}</span>
@@ -692,13 +700,13 @@ function MyPage({ user }) {
                 <div class="profile-meta">@${user.name}</div>
             </div>
         </section>
-        <dl class="info">
+        <dl class="info card">
             <div><dt>아이디</dt><dd>${user.name}</dd></div>
             <div><dt>계정 유형</dt><dd>${kind}</dd></div>
-            <div><dt>가입일</dt><dd>2026. 11. 5.</dd></div>
+            <div><dt>가입일</dt><dd>${joined}</dd></div>
         </dl>
         <h2 class="sub-title">환경 설정</h2>
-        <label class="setting">
+        <label class="setting card">
             <span>회의에 들어가면 수어 자막 켜기</span>
             <input type="checkbox" class="switch" checked=${signDefault} onChange=${toggle} />
         </label>
@@ -743,9 +751,10 @@ function Room({ code, stream, user, onLeave }) {
     const [own, setOwn] = useState(["", ""]);        // 내 자막 [확정, 조합 중]
     const [signOn, setSignOn] = useState(prefs.signDefault);
     const [model, setModel] = useState(prefs.model);
-    const [lang, setLang] = useState("ko");          // V2의 한글(ko) / 영어(en)
-    const serverModel = model === "v2" ? V2_SERVER_MODEL[lang] : model;
+    const [lang, setLang] = useState("ko");          // 한글(ko) / 영어(en)
+    const serverModel = SERVER_MODEL[model][lang];
     const [copied, setCopied] = useState(false);
+    const [signHint, setSignHint] = useState("");    // 인식이 안 되는 이유. 잘 되고 있으면 빈 문자열
     const localVideo = useRef(null);
     const roomSocket = useRef(null);
     const composer = useRef(null);
@@ -847,18 +856,20 @@ function Room({ code, stream, user, onLeave }) {
     // 수어 인식 (/ws/sign): 켜져 있는 동안 연결하고, 모델을 바꾸면 새 모델로 다시 연결한다
     useEffect(() => {
         if (!signOn) return;
-        let ws = null, timer = null, retry = null, busy = false, done = false;
+        let ws = null, timer = null, retry = null, inFlight = 0, done = false, handAt = performance.now();
         const stop = () => {
             clearInterval(timer); timer = null;
             if (ws) { ws.onclose = null; ws.close(); ws = null; }
-            busy = false;
+            inFlight = 0;
         };
         const start = () => {
             ws = new WebSocket(`${wsBase()}/ws/sign?model=${serverModel}`);
             ws.onmessage = (event) => {
-                busy = false;
+                inFlight--;
                 const data = JSON.parse(event.data);
                 const now = performance.now();
+                if (data.detected) handAt = now;
+                setSignHint(now - handAt > NO_HAND_MS ? "손이 보이지 않아요. 손 전체가 화면에 들어오게 해 주세요" : "");
                 const h = hand.current;
                 if (!data.detected) {
                     // 손 내림: 오래 내리고 있으면 띄어쓰기 한 번
@@ -878,18 +889,17 @@ function Room({ code, stream, user, onLeave }) {
             ws.onclose = () => { stop(); if (!done) retry = setTimeout(start, 1000); };
             timer = setInterval(() => {
                 const video = localVideo.current;
-                if (!video || video.readyState < 2 || !ws || ws.readyState !== WebSocket.OPEN || busy || !tracker) return;
-                busy = true;
-                try { ws.send(JSON.stringify(tracker.detect(video))); } catch (e) { busy = false; }
+                if (!video || video.readyState < 2 || !ws || ws.readyState !== WebSocket.OPEN || inFlight >= maxInFlight) return;
+                if (!tracker) { handAt = performance.now(); return setSignHint(trackerError ? `손 인식을 켜지 못했어요: ${trackerError}` : "손 인식 준비 중…"); }
+                try { ws.send(JSON.stringify(tracker.detect(video))); inFlight++; } catch (e) { setSignHint(`손 인식 오류: ${e?.message || e}`); }
             }, 33);  // 학습 데이터와 같은 30fps: 10프레임 창 = 0.33초
         };
         start();
-        return () => { done = true; clearTimeout(retry); stop(); };
+        return () => { done = true; clearTimeout(retry); stop(); setSignHint(""); };
     }, [signOn, serverModel]);
 
-    // V2: Tab으로 한글/영어 전환. Shift+Tab은 그대로 포커스 이동, 입력칸·선택칸 안에서는 원래 Tab 동작
+    // Tab으로 한글/영어 전환. Shift+Tab은 그대로 포커스 이동, 입력칸·선택칸 안에서는 원래 Tab 동작
     useEffect(() => {
-        if (model !== "v2") return;
         const onKey = (e) => {
             if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, select, textarea")) return;
             e.preventDefault();
@@ -897,7 +907,7 @@ function Room({ code, stream, user, onLeave }) {
         };
         addEventListener("keydown", onKey);
         return () => removeEventListener("keydown", onKey);
-    }, [model]);
+    }, []);
 
     const toggleSign = () => {
         if (signOn) { composer.current.reset(); publishCaption(); }
@@ -925,13 +935,13 @@ function Room({ code, stream, user, onLeave }) {
 
     const solo = peers.length === 0;
     return html`
-    <main class="room">
+    <main class="room" data-theme="dark">
         <header class="room-top">
             <span class="conn"><span class="dot"></span>연결됨</span>
-            <span class="codechip">
+            <span class="codechip glass">
                 <span class="codechip-label">회의 코드</span>
                 <span class="codechip-code">${code}</span>
-                <button class=${"copy" + (copied ? " copied" : "")} onClick=${copyCode} aria-label="회의 코드 복사" title="코드 복사">
+                <button class=${"btn btn-plain copy" + (copied ? " copied" : "")} onClick=${copyCode} aria-label="회의 코드 복사" title="코드 복사">
                     ${copied ? "복사됨" : "복사"}
                 </button>
             </span>
@@ -942,31 +952,31 @@ function Room({ code, stream, user, onLeave }) {
                 <${Tile} key=${p.id} name=${p.name} stream=${p.stream}
                     caption=${html`<${Caption} text=${captions[p.id] || ""} live />`} />`)}
             <${Tile} key="local" local name=${`${user.name} (나)`} stream=${stream} videoRef=${localVideo}
-                caption=${html`<${Caption} text=${own[0]} composing=${own[1]} onFaded=${clearCaption} />`} />
+                caption=${html`${signHint && html`<p class="sign-hint" role="status">${signHint}</p>`}<${Caption} text=${own[0]} composing=${own[1]} onFaded=${clearCaption} />`} />
             ${solo && html`<p class="waiting">상대가 들어오기를 기다리는 중이에요. 회의 코드 <b>${code}</b>를 공유하세요.</p>`}
         </section>
 
-        <footer class="dock">
-            <button class=${"pill" + (signOn ? " on" : "")} aria-pressed=${signOn} onClick=${toggleSign}>
+        <footer class="dock glass" ref=${lens}>
+            <button class=${"btn btn-plain pill" + (signOn ? " on" : "")} aria-pressed=${signOn} onClick=${toggleSign}>
                 <span class="pill-dot"></span>수어 자막 ${signOn ? "켜짐" : "꺼짐"}
             </button>
-            <label class="pill pill-select">
+            <label class="btn btn-plain pill pill-select">
                 <span>모델</span>
                 <select value=${model} onChange=${changeModel} aria-label="수어 인식 모델">
                     ${MODELS.map(([v, label]) => html`<option key=${v} value=${v}>${label}</option>`)}
                 </select>
             </label>
-            ${model === "v2" && html`
-                <button class="pill" onClick=${() => setLang(l => l === "ko" ? "en" : "ko")} title="Tab 키로도 바꿀 수 있어요"
-                    aria-label=${`인식 언어: ${lang === "ko" ? "한글" : "영어"}. 누르면 전환`}>
-                    ${lang === "ko" ? "한글" : "영어(ASL)"} <kbd>Tab</kbd>
-                </button>`}
-            <button class="pill pill-leave" onClick=${onLeave}>나가기</button>
+            <button class="btn btn-plain pill" onClick=${() => setLang(l => l === "ko" ? "en" : "ko")} title="Tab 키로도 바꿀 수 있어요"
+                aria-label=${`인식 언어: ${lang === "ko" ? "한글" : "영어"}. 누르면 전환`}>
+                ${lang === "ko" ? "한글" : "영어(ASL)"} <kbd>Tab</kbd>
+            </button>
+            <button class="btn btn-plain pill pill-leave" onClick=${onLeave}>나가기</button>
         </footer>
     </main>`;
 }
 
 // ---------- 앱 ----------
+const NAV_ORDER = ["create", "lobby", "join"];  // 하단바 순서. 화면이 밀리는 방향을 정한다
 function App() {
     const [user, setUser] = useState(null);
     const [screen, setScreen] = useState("lobby");
@@ -976,6 +986,7 @@ function App() {
 
     const endSession = (message = "") => {
         setToken(null);
+        lastMeetings = null;
         setUser(null); setRoom(null); setScreen("lobby"); setLoginMsg(message);
     };
     onExpired = endSession;
@@ -1004,6 +1015,15 @@ function App() {
         }, 60_000);
         return () => clearInterval(id);
     }, [user, room]);
+
+    // 화면 이동. 움직임은 app.html의 screen-in이 맡고, 여기서는 방향만 정한다
+    const go = (next) => {
+        if (next === screen) return;
+        const from = NAV_ORDER.indexOf(screen), to = NAV_ORDER.indexOf(next);
+        document.documentElement.style.setProperty("--dir", from < 0 || to < 0 ? 0 : Math.sign(to - from));
+        setScreen(next);
+        scrollTo(0, 0);
+    };
 
     // 회의 설정 화면에서 기존 서버 API를 이용해 회의를 시작한다.
     const startConfiguredMeeting = async ({ stream, code, details }) => {
@@ -1070,7 +1090,7 @@ function App() {
             <${Header}
                 user=${user}
                 screen=${screen}
-                go=${setScreen}
+                go=${go}
                 onLogout=${() => logout()}
             />
 
@@ -1078,7 +1098,6 @@ function App() {
                 ? html`<${MyPage} user=${user} />`
                 : screen === "create" || screen === "join"
                     ? html`<${MeetingSetup}
-                        key=${screen}
                         mode=${screen}
                         user=${user}
                         onStart=${startConfiguredMeeting}
@@ -1108,7 +1127,7 @@ function App() {
             }
 
             ${screen !== "mypage" ? html`
-                <${BottomNav} screen=${screen} go=${setScreen} />
+                <${BottomNav} screen=${screen} go=${go} />
             ` : ""}
         </div>`;
 }

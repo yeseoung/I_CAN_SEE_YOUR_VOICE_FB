@@ -43,7 +43,7 @@ SERVER_CONFIG = CONFIG.get("server", {})
 ADMIN_CONFIG = CONFIG.get("admin", {})
 ADMIN_EMAILS = {str(e).strip().lower() for e in ADMIN_CONFIG.get("emails", [])}
 # 서버를 켤 때 메모리에 올릴 모델. 나머지 모델 파일은 프로젝트에 남아 있고, 여기 넣으면 다시 쓸 수 있다
-LOAD_MODELS = CONFIG.get("models", {}).get("load", ["v2.1", "asl"])
+LOAD_MODELS = CONFIG.get("models", {}).get("load", ["v3", "asl"])
 
 MODEL_PATH = BASE_DIR / "models" / "multi_hand_gesture_classifier.tflite"
 # MODEL_RUNTIME=kernix: 같은 기존 모델을 KERNIX로 실행 (tools/old_tflite_to_knx.py로 변환, 결과는 TFLite와 같음).
@@ -76,16 +76,26 @@ seq_length = 10
 # 글자 확정은 학습 프로젝트(hearing_impaired_helper_make_model)의 로컬 웹캠과 같다:
 # 확률 conf 이상인 예측만 기록하고, 최근 REPEAT번이 모두 같은 글자면 확정한다. 직전에 확정한 글자와 다를 때만
 # 새 글자로 내보낸다 (webcam_test_model_1.py의 letter_settings, modules/jamo.py의 LetterStabilizer)
-# v2는 그 프로젝트의 2026-11-17 배포 모델, v2.1은 같은 구조에 직접 녹화 데이터를 더한 11-19 배포 모델
+# v2는 그 프로젝트의 2026-11-17 배포 모델, v2.1은 같은 구조에 직접 녹화 데이터를 더한 11-19 배포 모델.
+# v3(2026-12-16)는 asl처럼 프레임 하나만 본다: 10프레임을 기다리지 않아 글자가 먼저 나온다.
 MODELS = {
     "v1": {"conf": 0.9},
     "v2": {"conf": 0.8},
     "v2.1": {"conf": 0.8},
+    # 프레임 1개로 판단한다. hold: 같은 글자가 이 시간(초)만큼 이어져야 확정. 없으면 손 모양을 바꾸는 도중(ㅠ를 만들다 ㅅ)이 글자로 나간다
+    "v3": {"conf": 0.8, "frames": 1, "hold": 0.25},
     # 영어(ASL) 알파벳: 학습 프로젝트 models/asl (2026-12-10). 한글 v2와 같은 손 고르기·75차원 특징·확정 규칙.
     # 학습 데이터가 사진이라 입력은 프레임 1개다
-    "asl": {"conf": 0.8, "classes": [chr(c) for c in range(ord("A"), ord("Z") + 1)], "frames": 1},
+    "asl": {"conf": 0.8, "classes": [chr(c) for c in range(ord("A"), ord("Z") + 1)], "frames": 1,
+            # 같은 글자를 잇는(HELLO) 두 방법: 손을 든 채 옆으로 밀거나, 손을 내렸다 다시 올린다. J·Z는 원래 움직이는 글자라 밀기에서 뺀다
+            "double": set("ABCDEFGHIKLMNOPQRSTUVWXY")},
 }
 REPEAT = 3
+SLIDE = 0.7        # 밀기: 멈춰 있던 곳에서 옆으로 손바닥 길이의 이 배수 이상 옮겨
+SLIDE_SEC = 0.8    # 이 시간(초) 안에 다시 멈추면 같은 글자를 한 번 더. 천천히 흔들리는 손은 해당하지 않는다
+STILL = 0.15       # 멈춤: 최근 STILL_SEC초 동안 움직인 폭이 손바닥 길이의 이 배수 이하
+STILL_SEC = 0.15
+REGRAB_SEC = 0.3   # 손이 이만큼 안 보였다가 돌아오면 같은 글자도 새로 받는다
 
 if unknown := [v for v in LOAD_MODELS if v not in MODELS]:
     raise ValueError(f"config.toml [models] load에 없는 모델 이름: {unknown}. 쓸 수 있는 이름: {list(MODELS)}")
@@ -97,7 +107,7 @@ def model_path(version):
     kernix = MODEL_RUNTIME == "kernix"
     if version == "asl":
         return BASE_DIR / "models" / ("asl_classifier." + ("knx" if kernix else "tflite"))
-    if version.startswith("v2"):
+    if version != "v1":
         return BASE_DIR / "models" / (f"multi_hand_gesture_classifier_{version.replace('.', '_')}." + ("knx" if kernix else "tflite"))
     return KNX_PATH if kernix else MODEL_PATH
 
@@ -170,7 +180,7 @@ def parse_size(msg):
 
 
 def pick_hand(right, left, version):
-    """→ (지문자 손, 왼손이라 반전할지). v1: 오른손 우선. v2·v2.1·asl: 두 손이 보이면 손목이 더 높은 손(v2 학습 규칙)"""
+    """→ (지문자 손, 왼손이라 반전할지). v1: 오른손 우선. 나머지: 두 손이 보이면 손목이 더 높은 손(v2 학습 규칙)"""
 
     if right is None or (version != "v1" and left is not None and left[0, 1] < right[0, 1]):
         return left, left is not None
@@ -179,7 +189,7 @@ def pick_hand(right, left, version):
 
 
 def process_hand_landmarks(joint, mirror=False, version="v1", w=1.0, h=1.0):
-    """손 랜드마크 (21, 2) → 모델 입력 특징. v1: 55차원, v2·v2.1·asl: 55 + 뼈 길이 비율 20 = 75차원"""
+    """손 랜드마크 (21, 2) → 모델 입력 특징. v1: 55차원, 나머지: 55 + 뼈 길이 비율 20 = 75차원"""
 
     joint = joint.copy()
 
@@ -948,19 +958,40 @@ async def room_ws(websocket: WebSocket, code: str):
 
 def new_state(version):
     """WebSocket 연결 하나의 인식 상태"""
-    return {"version": version, "seq": [], "history": [], "last": None, "current_action": "?", "current_conf": 0.0}
+    return {"version": version, "seq": [], "history": [], "since": None, "last": None, "gone": None, "path": [], "rest": None, "doubled": False,
+            "current_action": "?", "current_conf": 0.0}
 
 
-def process_hands(msg: dict, state: dict) -> dict:
+def slid(state, hand, now):
+    """확정한 글자를 든 손이 멈춤 → 옆으로 빠르게 이동 → 멈춤을 했는지. 한 번 든 글자에 한 번만."""
+    palm = max(np.linalg.norm(hand[9] - hand[0]), np.linalg.norm(hand[5] - hand[17]), 1e-6)
+    state["path"] = [p for p in state["path"] if now - p[0] <= STILL_SEC] + [(now, hand[0, 0])]
+    xs = [x for _, x in state["path"]]
+
+    if len(xs) < 2 or max(xs) - min(xs) > STILL * palm:
+        return False
+
+    rest, state["rest"] = state["rest"], (now, hand[0, 0])
+
+    if state["doubled"] or rest is None or now - rest[0] > SLIDE_SEC or abs(hand[0, 0] - rest[1]) < SLIDE * palm:
+        return False
+
+    state["doubled"] = True
+    return True
+
+
+def process_hands(msg: dict, state: dict, now: float | None = None) -> dict:
     """
     클라이언트가 검출한 손 랜드마크 한 프레임 {"right": [[x, y]*21] | null, "left": ..., "w": 640, "h": 360}로
     수어를 추론한다. 좌표는 좌우 반전한 영상 기준(0~1), w·h는 그 영상의 크기(v2만 씀).
-    state는 WebSocket 연결별로 독립적으로 유지한다.
+    state는 WebSocket 연결별로 독립적으로 유지한다. now는 프레임의 시각(초)이고, 없으면 받은 시각이다.
     """
 
     if not isinstance(msg, dict):
         raise ValueError("메시지는 {\"right\", \"left\"} 객체여야 합니다.")
 
+    if now is None:
+        now = time.monotonic()
     version = state["version"]
     w, h = parse_size(msg) if version != "v1" else (1.0, 1.0)
     frames = MODELS[version].get("frames", seq_length)
@@ -975,6 +1006,8 @@ def process_hands(msg: dict, state: dict) -> dict:
     if right_hand_lmList is None:
         # 손이 사라지면 프레임 창만 비운다 (확정 기록은 로컬 웹캠처럼 그대로 둔다)
         state["seq"].clear()
+        state["since"] = None
+        state["gone"] = now if state["gone"] is None else state["gone"]
         state["current_action"] = "?"
         state["current_conf"] = 0.0
 
@@ -985,6 +1018,13 @@ def process_hands(msg: dict, state: dict) -> dict:
             "stable": False,
             "new": None,
         }
+
+    double = MODELS[version].get("double", ())
+
+    if double and state["gone"] is not None and now - state["gone"] >= REGRAB_SEC:
+        state["last"], state["history"] = None, []
+
+    state["gone"] = None
 
     # 랜드마크 -> 모델 입력 특징
     d = process_hand_landmarks(right_hand_lmList, mirror, version, w, h)
@@ -1005,7 +1045,7 @@ def process_hands(msg: dict, state: dict) -> dict:
             "frames_collected": len(state["seq"]),
         }
 
-    # 모델 입력 shape: [1, 프레임 수(10, asl은 1), 특징 수]
+    # 모델 입력 shape: [1, 프레임 수(10, v3·asl은 1), 특징 수]
     input_data = np.expand_dims(
         np.asarray(state["seq"], dtype=np.float32),
         axis=0,
@@ -1025,12 +1065,23 @@ def process_hands(msg: dict, state: dict) -> dict:
 
     if conf >= MODELS[version]["conf"]:
         letter = classes[i_pred]
+        if state["since"] is None or state["history"][-1:] != [letter]:
+            state["since"] = now
         state["history"] = (state["history"] + [letter])[-REPEAT:]
         stable = len(state["history"]) == REPEAT and len(set(state["history"])) == 1
+        stable = stable and now - state["since"] >= MODELS[version].get("hold", 0)
 
         if stable:
             # 같은 글자를 계속 들고 있으면 한 번만 새 글자로 낸다
             new = letter if letter != state["last"] else None
+
+            if letter in double:
+                if new:
+                    state["path"], state["rest"], state["doubled"] = [], None, False
+
+                if slid(state, right_hand_lmList * np.array([w, h]), now):
+                    new = letter
+
             state["last"] = state["current_action"] = letter
 
     else:
@@ -1049,9 +1100,9 @@ def process_hands(msg: dict, state: dict) -> dict:
 
 @app.websocket("/ws/sign")
 async def sign_recognition(websocket: WebSocket):
-    # 사용할 지문자 모델은 접속 주소로 고른다: /ws/sign?model=v2.1 또는 asl
-    # 올린 모델만 쓸 수 있다 (config.toml [models] load). 주소에 모델이 없으면 한글 v2.1 (/recognition 데모)
-    version = websocket.query_params.get("model", "v2.1")
+    # 사용할 지문자 모델은 접속 주소로 고른다: /ws/sign?model=v3 또는 asl
+    # 올린 모델만 쓸 수 있다 (config.toml [models] load). 주소에 모델이 없으면 한글 v3 (/recognition 데모)
+    version = websocket.query_params.get("model", "v3")
     if version not in interpreters:
         await websocket.close(code=1008)
         return

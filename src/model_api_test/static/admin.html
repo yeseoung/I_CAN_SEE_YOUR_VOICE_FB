@@ -4,43 +4,39 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>SORI 관리자</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/theme.css">
 <style>
-    /* 색과 글꼴은 app.html과 같다 */
     :root {
-        color-scheme: light;
-        --paper: #F1F2EE; --surface: #FFFFFF; --ink: #17191C; --ink-2: #5F656C; --line: #DCDED8;
-        --good: #1E9E63; --critical: #D93B30; --warning: #B7791F;
-        --series-1: #257de0;  /* 그래프 선 (dataviz 기본 팔레트 1번) */
-        --font: "Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+        --good: var(--live); --critical: var(--danger);
+        --series-1: #2997FF;  /* 그래프 선 */
     }
-    * { box-sizing: border-box; }
-    body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font); font-size: 14px; line-height: 1.5;
-           -webkit-font-smoothing: antialiased; font-feature-settings: "tnum"; }
-    button, input { font: inherit; color: inherit; }
+    [data-theme="light"] { --good: var(--live); --critical: var(--danger); --series-1: #0071E3; }
+    body { font-size: 14px; line-height: 1.5; }
     a { color: inherit; }
-    .bar { position: sticky; top: 0; z-index: 2; background: var(--ink); color: #fff; }
-    .bar-inner { max-width: 1280px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
-    .bar h1 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
-    .bar .server-name { color: #B9BEC4; font-weight: 600; }
+    .bar { position: sticky; top: 14px; z-index: 2; width: min(1232px, 100% - 40px); margin: 14px auto 0; border-radius: 30px; }
+    .bar-inner { min-height: 56px; padding: 10px 12px 10px 24px; display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; }
+    .bar h1 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -.015em; }
+    .bar .server-name { color: var(--ink-2); font-weight: 600; }
     .bar .spacer { flex: 1; }
-    .bar .meta { color: #B9BEC4; font-size: 13px; }
-    .bar a, .bar button.link { color: #fff; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; font-size: 13px; }
-    .state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; }
+    .bar .meta { color: var(--ink-2); font-size: 13px; }
+    .bar a, .bar button.link { color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: none; font-size: 13px; font-weight: 600; }
+    .bar a:hover, .bar button.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .state { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
     .state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
-    .state.good { color: #6FD3A1; } .state.critical { color: #FF8A80; }
+    .state.good { color: var(--good); } .state.critical { color: var(--critical); }
 
-    main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 48px; display: grid; gap: 16px; }
-    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; min-width: 0; }
-    .panel h2 { margin: 0 0 12px; font-size: 15px; font-weight: 800; }
-    .panel h2 small { font-weight: 500; color: var(--ink-2); margin-left: 6px; }
+    main { max-width: 1280px; margin: 0 auto; padding: 24px 24px 56px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .panel { min-width: 0; padding: 24px 28px; }
+    .panel h2 { margin: 0 0 14px; font-size: 21px; letter-spacing: -.015em; font-weight: 600; }
+    .panel h2 small { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--ink-2); margin-left: 6px; }
     .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
     @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
 
-    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
-    .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .kpi { border-radius: 20px; padding: 18px 20px; }
     .kpi .label { color: var(--ink-2); font-size: 13px; font-weight: 600; }
-    .kpi .value { font-size: 30px; font-weight: 800; letter-spacing: -.02em; line-height: 1.2; margin-top: 4px; }
+    .kpi .value { font-size: 34px; font-weight: 600; letter-spacing: -.015em; line-height: 1.2; margin-top: 4px; }
     .kpi .value small { font-size: 14px; font-weight: 600; color: var(--ink-2); margin-left: 3px; }
     .kpi .sub { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
 
@@ -50,52 +46,57 @@
     .chart .axis text { fill: var(--ink-2); font-size: 11px; }
     .chart .series { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
     .chart .cross line { stroke: var(--ink-2); stroke-width: 1; }
-    .chart .cross circle { fill: var(--series-1); stroke: var(--surface); stroke-width: 2; }
-    .tip { position: absolute; pointer-events: none; background: var(--ink); color: #fff; font-size: 12px; padding: 6px 9px; border-radius: 6px;
+    .chart .cross circle { fill: var(--series-1); stroke: var(--ground); stroke-width: 2; }
+    .tip { position: absolute; pointer-events: none; background: #3A3A3C; color: #fff; font-size: 12px; padding: 6px 9px; border-radius: 8px;
            white-space: nowrap; transform: translate(-50%, -100%); margin-top: -10px; }
     details { margin-top: 8px; color: var(--ink-2); font-size: 13px; }
     details table { margin-top: 6px; }
 
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-    th { color: var(--ink-2); font-size: 12px; font-weight: 700; }
+    th { color: var(--ink-2); font-size: 12px; font-weight: 600; }
     td.num, th.num { text-align: right; }
     tr:last-child td { border-bottom: 0; }
+    /* 좁은 화면: 표는 줄이지 않고 패널 안에서 옆으로 민다 */
+    #models, #routes, #online, #meetings { overflow-x: auto; }
+    @media (max-width: 900px) { th, td { white-space: nowrap; } main { padding: 12px 10px 40px; } .bar { top: 8px; width: calc(100% - 20px); margin-top: 8px; } .bar-inner { padding: 10px 10px 10px 20px; } }
     .empty { color: var(--ink-2); padding: 8px 0; }
-    .tag { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; font-size: 13px; }
+    .tag { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 13px; }
     .tag.good { color: var(--good); } .tag.critical { color: var(--critical); } .tag.warning { color: var(--warning); }
     dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
     dl.kv dt { color: var(--ink-2); } dl.kv dd { margin: 0; overflow-wrap: anywhere; }
 
-    .login { max-width: 360px; margin: 64px auto; }
-    .login form { display: grid; gap: 12px; }
-    .login label { display: grid; gap: 4px; font-weight: 600; }
-    .login input { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-    .login button { padding: 11px; border: 0; border-radius: 8px; background: var(--ink); color: #fff; font-weight: 700; cursor: pointer; }
+    .login { width: min(400px, 100% - 28px); margin: clamp(32px, 12vh, 120px) auto; padding: 36px; }
+    .login h2 { font-size: 24px; letter-spacing: -.015em; margin-bottom: 20px; }
+    .login form { display: grid; gap: 14px; }
+    .login label { display: grid; gap: 6px; font-weight: 600; color: var(--ink-2); }
+    .login input { min-height: 50px; padding: 12px 14px; border: 1px solid var(--field-line); border-radius: 12px; background: transparent; color: var(--ink); font-size: 16px; outline: none; }
+    .login input:focus { border-color: var(--link); box-shadow: inset 0 0 0 1px var(--link); }
     .msg { color: var(--critical); min-height: 1.5em; margin: 0; }
     [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<header class="bar">
+<header class="bar glass">
     <div class="bar-inner">
         <h1>SORI 관리자</h1>
         <span class="server-name" id="server-name"></span>
         <span class="state" id="state" hidden></span>
         <span class="spacer"></span>
         <span class="meta" id="updated"></span>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="밝은 화면 / 어두운 화면 전환" title="화면 밝기 전환"></button>
         <a href="/">앱으로</a>
         <button class="link" id="logout" hidden>로그아웃</button>
     </div>
 </header>
 
-<section class="login panel" id="login" hidden>
+<section class="login panel card" id="login" hidden>
     <h2>관리자 로그인</h2>
     <form id="login-form">
         <label>아이디 또는 이메일<input name="email" autocomplete="username" required></label>
         <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
         <p class="msg" id="login-msg" role="alert"></p>
-        <button>로그인</button>
+        <button class="btn btn-primary">로그인</button>
     </form>
 </section>
 
@@ -103,23 +104,23 @@
     <section class="kpis" id="kpis" aria-label="주요 지표"></section>
 
     <div class="grid-2">
-        <section class="panel"><h2>HTTP 요청 <small>초당, 최근 5분</small></h2><div class="chart" id="chart-req"></div></section>
-        <section class="panel"><h2>수어 인식 프레임 <small>초당, 최근 5분</small></h2><div class="chart" id="chart-frames"></div></section>
+        <section class="panel card"><h2>HTTP 요청 <small>초당, 최근 5분</small></h2><div class="chart" id="chart-req"></div></section>
+        <section class="panel card"><h2>수어 인식 프레임 <small>초당, 최근 5분</small></h2><div class="chart" id="chart-frames"></div></section>
     </div>
 
-    <section class="panel"><h2>AI 모델 <small id="runtime-note"></small></h2><div id="models"></div></section>
+    <section class="panel card"><h2>AI 모델 <small id="runtime-note"></small></h2><div id="models"></div></section>
 
     <div class="grid-2">
-        <section class="panel"><h2>PostgreSQL</h2><div id="db"></div></section>
-        <section class="panel"><h2>API 경로별 요청 <small>서버 시작 후 누적, 이 페이지의 조회는 제외</small></h2><div id="routes"></div></section>
+        <section class="panel card"><h2>PostgreSQL</h2><div id="db"></div></section>
+        <section class="panel card"><h2>API 경로별 요청 <small>서버 시작 후 누적, 이 페이지의 조회는 제외</small></h2><div id="routes"></div></section>
     </div>
 
     <div class="grid-2">
-        <section class="panel"><h2>접속 중인 사용자 <small>3분 안에 활동</small></h2><div id="online"></div></section>
-        <section class="panel"><h2>진행 중인 회의</h2><div id="meetings"></div></section>
+        <section class="panel card"><h2>접속 중인 사용자 <small>3분 안에 활동</small></h2><div id="online"></div></section>
+        <section class="panel card"><h2>진행 중인 회의</h2><div id="meetings"></div></section>
     </div>
 
-    <section class="panel"><h2>서버</h2><div id="server"></div></section>
+    <section class="panel card"><h2>서버</h2><div id="server"></div></section>
 </main>
 
 <script type="module">
@@ -213,7 +214,7 @@ function lineChart(box, series, unit) {
 
 // ---------- 화면 그리기 ----------
 function kpi(label, value, unit, sub) {
-    return h("div", { class: "kpi" }, h("div", { class: "label" }, label),
+    return h("div", { class: "kpi card" }, h("div", { class: "label" }, label),
         h("div", { class: "value" }, value, unit && h("small", {}, unit)), sub && h("div", { class: "sub" }, sub));
 }
 function render(d) {

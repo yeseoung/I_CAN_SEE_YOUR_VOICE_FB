@@ -60,6 +60,10 @@ def test_v2_1_matches_training():
     test_v2_matches_training("v2.1")
 
 
+def test_v3_matches_training():
+    test_v2_matches_training("v3")
+
+
 def test_v1_matches_training():
     rng = np.random.default_rng(1)
     for _ in range(200):

@@ -61,7 +61,7 @@ def run_videos(version, flip_video):
                 if msg["right"] or msg["left"]:
                     hands += 1
                     matched += msg[want] is not None
-                out = main.process_hands(msg, state)
+                out = main.process_hands(msg, state, i / 30)
                 if out.get("stable"):
                     stable += 1
                     correct += out["action"] == label
@@ -82,6 +82,14 @@ def test_right_hand_v2_1():
 
 def test_left_hand_v2_1():
     check("v2.1", flip_video=True)
+
+
+def test_right_hand_v3():
+    check("v3", flip_video=False)
+
+
+def test_left_hand_v3():
+    check("v3", flip_video=True)
 
 
 if __name__ == "__main__":
