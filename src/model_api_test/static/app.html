@@ -94,14 +94,78 @@
     .composing { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 6px; }
 
     /* 로그인 */
-    .login { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); }
-    .login-hero {
-        background: var(--ink); color: #fff; padding: clamp(28px, 5vw, 64px);
-        display: flex; flex-direction: column; justify-content: space-between; gap: 40px;
-    }
-    .hero-body { max-width: 560px; }
+.login {
+    min-height: 100vh;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+}
+.login-hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: #F7F9FC;
+    color: #17191C;
+    padding: clamp(28px, 5vw, 64px);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 40px;
+}
+
+.login-hero::before,
+.login-hero::after {
+    content: "";
+    position: absolute;
+    z-index: 0;
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+    background-position: center;
+    pointer-events: none;
+}
+
+.login-hero::before {
+    background-image: url("/static/sori_hand_blue.svg");
+    width: 68%;
+    height: 65%;
+    left: -5%;
+    bottom: 13%;
+    filter: drop-shadow(20px 28px 42px rgba(35, 48, 70, .48));
+}
+
+.login-hero::after {
+    background-image: url("/static/sori_hand_white.svg");
+    width: 48%;
+    height: 48%;
+    right: -3%;
+    top: 2%;
+    filter: drop-shadow(-20px 28px 42px rgba(35, 48, 70, .48));
+}
+
+.hero-body { max-width: 560px; position: relative; z-index: 1; }
+
+.hero-body h1 {
+    color: #17191C;
+}
+
+.hero-body > p {
+    color: #4B5563;
+}
+
+.hero-foot {
+    position: relative;
+    z-index: 1;
+    color: #59636F;
+}
     .hero-body h1 { font-size: clamp(34px, 4.4vw, 56px); line-height: 1.18; font-weight: 800; letter-spacing: -.025em; }
-    .hero-body > p { margin-top: 16px; color: #B4BAC1; font-size: 17px; max-width: 34ch; }
+.hero-body > p {
+    margin-top: 16px;
+    color: #4B5563;
+    font-size: 17px;
+    max-width: 34ch;
+}
     .demo-tile {
         position: relative; margin-top: clamp(28px, 5vh, 48px); aspect-ratio: 16 / 9; border-radius: 20px; overflow: hidden;
         background: radial-gradient(60% 80% at 50% 40%, #3A3F46 0%, #24272C 60%, #1A1C20 100%);
@@ -120,8 +184,12 @@
         .demo-swap .f1 { display: none; }
         .demo-swap .f2 { animation: none; opacity: 1; }
     }
-    .hero-foot { color: #80878F; font-size: 14px; }
-
+.hero-foot {
+    position: relative;
+    z-index: 1;
+    color: #59636F;
+    font-size: 14px;
+}
     .login-panel { display: flex; align-items: center; justify-content: center; padding: clamp(28px, 5vw, 64px); }
     .login-box { width: min(360px, 100%); }
     .login-box h2 { font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
@@ -244,6 +312,957 @@
     .pill-select select option { color: var(--ink); }
     .pill-leave { background: var(--danger); }
     .pill-leave:hover { background: #E5554A; }
+
+
+/* ========================================
+   SORI HOME DASHBOARD
+======================================== */
+
+.appbar {
+    background: #171b32;
+    border-bottom: 1px solid rgba(255,255,255,.08);
+    box-shadow: 0 4px 18px rgba(20,25,55,.12);
+}
+
+.appbar-inner {
+    max-width: 1440px;
+    min-height: 76px;
+    padding: 12px 32px;
+}
+
+.wordmark-btn {
+    color: #fff;
+    font-size: 27px;
+    font-weight: 850;
+    letter-spacing: 2px;
+}
+
+.header-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.header-action {
+    min-height: 40px;
+    padding: 0 18px;
+    border-radius: 10px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: .2s ease;
+}
+
+.header-create {
+    color: #14251e;
+    background: #a8e6c2;
+    border: 1px solid #a8e6c2;
+}
+
+.header-create:hover {
+    background: #c1f1d3;
+    transform: translateY(-1px);
+}
+
+.header-join {
+    color: #fff;
+    background: transparent;
+    border: 1px solid #e58d91;
+}
+
+.header-join:hover {
+    background: rgba(229,141,145,.13);
+}
+
+.header-profile {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 4px 10px;
+    color: #fff;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.header-profile:hover,
+.header-profile.active {
+    background: rgba(255,255,255,.1);
+}
+
+.header-profile .avatar {
+    width: 34px;
+    height: 34px;
+    background: #d8d5f5;
+    color: #34315e;
+    font-size: 14px;
+}
+
+.header-profile-name {
+    font-size: 13px;
+    font-weight: 650;
+}
+
+.header-logout {
+    color: #c5c8d6;
+    font-size: 12px;
+}
+
+.header-logout:hover {
+    color: #fff;
+}
+
+/* 홈 전체 배경 */
+.home-page {
+    width: min(100% - 64px, 1440px);
+    margin: 0 auto;
+    padding: 42px 0 70px;
+}
+
+/* 일정 - 메인 - 알림 3단 구성 */
+.home-dashboard {
+    display: grid;
+    grid-template-columns: minmax(190px, .78fr) minmax(400px, 2fr) minmax(190px, .78fr);
+    gap: 20px;
+    align-items: stretch;
+    min-height: 560px;
+}
+
+.dashboard-panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 25px 22px;
+    background: rgba(255,255,255,.84);
+    border: 1px solid rgba(222,220,238,.9);
+    border-radius: 20px;
+    box-shadow: 0 10px 32px rgba(52,48,92,.055);
+}
+
+.dashboard-panel-heading {
+    padding-bottom: 18px;
+    border-bottom: 1px solid #eeedf4;
+}
+
+.panel-kicker {
+    display: block;
+    margin-bottom: 8px;
+    color: #9290ad;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.5px;
+}
+
+.dashboard-panel-heading h2 {
+    margin: 0;
+    color: #292943;
+    font-size: 19px;
+    font-weight: 750;
+}
+
+.panel-blank {
+    flex: 1;
+    min-height: 230px;
+}
+
+/* 가운데 SORI 히어로 */
+.home-hero {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
+    min-width: 0;
+    padding: 42px 42px 25px;
+    color: #fff;
+    background: linear-gradient(135deg, #30335c 0%, #494875 55%, #77749e 100%);
+    border-radius: 24px;
+    box-shadow: 0 16px 38px rgba(50,48,100,.2);
+}
+
+.home-hero-content {
+    position: relative;
+    z-index: 1;
+}
+
+.home-eyebrow {
+    color: #d4d2f0;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 2px;
+}
+
+.home-logo {
+    margin: 15px 0 18px;
+    color: #fff;
+    font-size: clamp(54px, 6vw, 82px);
+    line-height: 1;
+    font-weight: 900;
+    letter-spacing: 5px;
+}
+
+.home-logo span {
+    color: #a9e8c5;
+}
+
+.home-hero h1 {
+    margin: 0 0 12px;
+    color: #fff;
+    font-size: clamp(21px, 2.2vw, 29px);
+    font-weight: 750;
+    letter-spacing: -.7px;
+}
+
+.home-hero-content > p {
+    margin: 0;
+    color: #deddf0;
+    font-size: 14px;
+    line-height: 1.9;
+}
+
+.home-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 11px;
+    margin-top: 27px;
+}
+
+.home-primary-btn,
+.home-secondary-btn {
+    min-height: 46px;
+    padding: 0 21px;
+    border-radius: 11px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 750;
+    cursor: pointer;
+    transition: .2s ease;
+}
+
+.home-primary-btn {
+    color: #243b31;
+    background: #b5edca;
+    border: 1px solid #b5edca;
+}
+
+.home-primary-btn:hover {
+    background: #d0f5dc;
+    transform: translateY(-2px);
+}
+
+.home-secondary-btn {
+    color: #fff;
+    background: rgba(255,255,255,.08);
+    border: 1px solid rgba(255,255,255,.55);
+}
+
+.home-secondary-btn:hover {
+    background: rgba(255,255,255,.17);
+    transform: translateY(-2px);
+}
+
+.home-hero-foot {
+    position: relative;
+    z-index: 1;
+    margin-top: 35px;
+    color: #c4c2e2;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 2px;
+}
+
+.hero-decoration {
+    position: absolute;
+    pointer-events: none;
+    border: 1px solid rgba(255,255,255,.09);
+    border-radius: 50%;
+}
+
+.hero-decoration-one {
+    width: 330px;
+    height: 330px;
+    right: -125px;
+    top: -145px;
+}
+
+.hero-decoration-two {
+    width: 240px;
+    height: 240px;
+    right: -75px;
+    top: -100px;
+}
+
+/* 회의 목록 */
+.home-feedback {
+    min-height: 20px;
+    margin: 12px 0;
+    color: #c13c45;
+    font-size: 13px;
+}
+
+.meeting-section {
+    margin-top: 30px;
+    padding: 25px 28px;
+    background: rgba(255,255,255,.82);
+    border: 1px solid #e8e6ef;
+    border-radius: 18px;
+    box-shadow: 0 8px 25px rgba(52,48,92,.04);
+}
+
+.meeting-section .section-head {
+    margin-bottom: 18px;
+}
+
+.meeting-section .section-head h2 {
+    margin: 0;
+    color: #292943;
+    font-size: 20px;
+}
+
+/* 회의 코드 입력 모달 */
+.join-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(20,22,43,.58);
+    backdrop-filter: blur(5px);
+}
+
+.join-modal {
+    position: relative;
+    width: min(100%, 430px);
+    padding: 34px;
+    background: #fff;
+    border: 1px solid #eeedf5;
+    border-radius: 20px;
+    box-shadow: 0 24px 70px rgba(15,18,45,.25);
+}
+
+.join-modal-close {
+    position: absolute;
+    top: 15px;
+    right: 18px;
+    width: 34px;
+    height: 34px;
+    color: #77758d;
+    background: transparent;
+    border: 0;
+    font-size: 27px;
+    cursor: pointer;
+}
+
+.join-modal h2 {
+    margin: 0 0 9px;
+    color: #292943;
+    font-size: 25px;
+}
+
+.join-modal > p {
+    margin: 0 0 22px;
+    color: #77758b;
+    font-size: 13px;
+}
+
+.join-modal form .code-input {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 48px;
+    padding: 0 14px;
+    border: 1px solid #dedce9;
+    border-radius: 10px;
+    font: inherit;
+    font-size: 15px;
+}
+
+.join-modal form .code-input:focus {
+    outline: 2px solid #b8b4e4;
+    border-color: #7774aa;
+}
+
+.join-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 9px;
+    margin-top: 18px;
+}
+
+/* 반응형 */
+@media (max-width: 1000px) {
+    .home-dashboard {
+        grid-template-columns: minmax(150px, .7fr) minmax(350px, 1.7fr);
+    }
+
+    .notification-panel {
+        display: none;
+    }
+}
+
+@media (max-width: 680px) {
+    .appbar-inner {
+        padding: 10px 14px;
+        gap: 8px;
+    }
+
+    .wordmark-btn {
+        font-size: 22px;
+    }
+
+    .header-actions {
+        gap: 6px;
+    }
+
+    .header-action {
+        min-height: 36px;
+        padding: 0 10px;
+        font-size: 11px;
+    }
+
+    .header-profile {
+        padding: 3px;
+    }
+
+    .header-profile-name,
+    .header-logout {
+        display: none;
+    }
+
+    .home-page {
+        width: calc(100% - 28px);
+        padding-top: 22px;
+    }
+
+    .home-dashboard {
+        grid-template-columns: 1fr;
+        gap: 14px;
+    }
+
+    .home-hero {
+        min-height: 390px;
+        padding: 32px 25px 23px;
+        grid-row: 1;
+    }
+
+    .schedule-panel {
+        min-height: 150px;
+    }
+
+    .schedule-panel .panel-blank {
+        min-height: 70px;
+    }
+
+    .meeting-section {
+        padding: 20px 16px;
+    }
+
+    .join-modal {
+        padding: 28px 22px;
+    }
+}
+
+
+
+/* ========================================
+   SORI HOME - HAND BACKGROUND & GLASS UI
+======================================== */
+
+/* 홈 화면 전체 배경 */
+.app-shell {
+    position: relative;
+    isolation: isolate;
+    min-height: 100vh;
+    background: #f7f9fc;
+}
+
+.app-shell::before,
+.app-shell::after {
+    content: "";
+    position: fixed;
+    z-index: 0;
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+    background-position: center;
+    pointer-events: none;
+}
+
+/* 왼쪽 파란색 손 */
+.app-shell::before {
+    background-image: url("/static/sori_hand_blue.svg");
+    width: 58vw;
+    height: 76vh;
+    left: -8vw;
+    bottom: -5vh;
+    filter: drop-shadow(20px 28px 42px rgba(35,48,70,.28));
+}
+
+/* 오른쪽 흰색 손 */
+.app-shell::after {
+    background-image: url("/static/sori_hand_white.svg");
+    width: 48vw;
+    height: 58vh;
+    right: -5vw;
+    top: 12vh;
+    filter: drop-shadow(-20px 28px 42px rgba(35,48,70,.28));
+}
+
+/* 실제 콘텐츠는 배경 손보다 앞에 배치 */
+.app-shell > .appbar,
+.app-shell > .home-page,
+.app-shell > .page {
+    position: relative;
+    z-index: 1;
+}
+
+/* 상단 메뉴 */
+.app-shell .appbar {
+    background: rgba(23,27,50,.91);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+}
+
+/* 왼쪽 일정 / 오른쪽 알림 반투명 */
+.app-shell .dashboard-panel {
+    background: rgba(255,255,255,.57);
+    border: 1px solid rgba(255,255,255,.72);
+    box-shadow: 0 10px 32px rgba(52,48,92,.09);
+    backdrop-filter: blur(7px);
+    -webkit-backdrop-filter: blur(7px);
+}
+
+/* 패널 내부 제목 영역 */
+.app-shell .dashboard-panel-heading {
+    border-bottom-color: rgba(180,178,205,.35);
+}
+
+/* 가운데 보라색 영역도 투명하게 */
+.app-shell .home-hero {
+    background: linear-gradient(
+        135deg,
+        rgba(48,51,92,.78) 0%,
+        rgba(73,72,117,.72) 55%,
+        rgba(119,116,158,.68) 100%
+    );
+    border: 1px solid rgba(255,255,255,.25);
+    box-shadow: 0 16px 38px rgba(50,48,100,.14);
+    backdrop-filter: blur(5px);
+    -webkit-backdrop-filter: blur(5px);
+}
+
+/* 회의 목록도 배경이 은은하게 보이도록 */
+.app-shell .meeting-section {
+    background: rgba(255,255,255,.68);
+    border: 1px solid rgba(255,255,255,.75);
+    backdrop-filter: blur(7px);
+    -webkit-backdrop-filter: blur(7px);
+}
+
+/* 모바일에서도 두 손 배경 유지 */
+@media (max-width: 680px) {
+    .app-shell::before {
+        width: 90vw;
+        height: 48vh;
+        left: -28vw;
+        bottom: 8vh;
+    }
+
+    .app-shell::after {
+        width: 75vw;
+        height: 38vh;
+        right: -22vw;
+        top: 18vh;
+    }
+}
+
+
+
+/* ========================================
+   SORI MEETING SETUP - GLASS UI
+======================================== */
+
+/* 회의 개설 / 참가 화면 */
+.app-shell > .setup-page {
+    position: relative;
+    z-index: 1;
+    width: min(1120px, calc(100% - 48px));
+    min-height: calc(100vh - 150px);
+    margin: 0 auto;
+    padding: 48px 0 120px;
+}
+
+.setup-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: stretch;
+    gap: 26px;
+    max-width: 1040px;
+    margin: 0 auto;
+}
+
+.setup-card {
+    min-width: 0;
+    padding: 34px;
+    border: 1px solid rgba(255,255,255,.78);
+    border-radius: 24px;
+    background: rgba(255,255,255,.58);
+    box-shadow: 0 16px 42px rgba(48,51,92,.10);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+}
+
+.setup-form-card h1 {
+    margin: 0 0 28px;
+    color: #292943;
+    font-size: clamp(21px, 2.2vw, 28px);
+    font-weight: 800;
+    letter-spacing: -.7px;
+    line-height: 1.4;
+}
+
+.setup-form {
+    display: flex;
+    flex-direction: column;
+    gap: 15px;
+}
+
+.setup-input {
+    display: block;
+    width: 100%;
+    min-height: 52px;
+    padding: 13px 16px;
+    border: 1px solid rgba(151,149,183,.35);
+    border-radius: 12px;
+    outline: none;
+    background: rgba(255,255,255,.72);
+    color: #292943;
+    font: inherit;
+    font-size: 14px;
+    transition: border-color .2s, background .2s, box-shadow .2s;
+}
+
+.setup-input::placeholder {
+    color: #9998ad;
+}
+
+.setup-input:focus {
+    border-color: #7774aa;
+    background: rgba(255,255,255,.94);
+    box-shadow: 0 0 0 3px rgba(119,116,170,.12);
+}
+
+.setup-input:disabled {
+    color: #77758f;
+    background: rgba(231,230,241,.65);
+    cursor: not-allowed;
+}
+
+.setup-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 13px 2px;
+    color: #45445f;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.setup-toggle-row .switch {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    flex: 0 0 46px;
+    width: 46px;
+    height: 26px;
+    min-height: 26px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: 999px;
+    background: #c9ccc5;
+    vertical-align: middle;
+    box-sizing: border-box;
+    cursor: pointer;
+    transition: background .18s ease;
+}
+
+.setup-toggle-row .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,.22);
+    transform: translateX(0);
+    transition: transform .18s ease;
+}
+
+.setup-toggle-row .switch:checked {
+    background: #2585e8;
+}
+
+.setup-toggle-row .switch:checked::after {
+    transform: translateX(20px);
+}
+
+.setup-error {
+    min-height: 20px;
+    color: #c83e4b;
+    font-size: 13px;
+}
+
+.setup-start-btn {
+    width: 100%;
+    min-height: 52px;
+    margin-top: 3px;
+    border: 0;
+    border-radius: 13px;
+    background: linear-gradient(135deg, #41436f, #7774aa);
+    color: #fff;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 800;
+    box-shadow: 0 8px 20px rgba(65,67,111,.2);
+    transition: transform .2s, box-shadow .2s, filter .2s;
+}
+
+.setup-create-actions {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 3px;
+}
+
+.setup-create-actions .setup-toggle-row {
+    flex: 1;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 0;
+}
+
+.setup-create-actions .setup-create-start-btn {
+    width: auto;
+    min-width: 120px;
+    padding: 0 24px;
+    margin-top: 0;
+    background: linear-gradient(135deg, #d92f42, #f0525f);
+    box-shadow: 0 8px 20px rgba(217,47,66,.22);
+}
+
+.setup-create-actions .setup-create-start-btn:hover {
+    box-shadow: 0 12px 24px rgba(217,47,66,.3);
+}
+
+.setup-start-btn:hover {
+    transform: translateY(-2px);
+    filter: brightness(1.08);
+    box-shadow: 0 12px 24px rgba(65,67,111,.25);
+}
+
+.setup-preview-card {
+    display: flex;
+    flex-direction: column;
+    gap: 17px;
+}
+
+.setup-preview {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 300px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,.2);
+    border-radius: 18px;
+    background: rgba(35,37,62,.88);
+    box-shadow: inset 0 0 35px rgba(0,0,0,.12);
+}
+
+.setup-preview-video {
+    width: 100%;
+    height: 100%;
+    min-height: 300px;
+    position: absolute;
+    inset: 0;
+    object-fit: cover;
+    transform: scaleX(-1);
+}
+
+.setup-audio-preview {
+    color: rgba(255,255,255,.8);
+    font-size: 15px;
+    font-weight: 650;
+}
+
+.setup-preview-label {
+    position: absolute;
+    top: 15px;
+    left: 16px;
+    z-index: 1;
+    padding: 6px 11px;
+    border-radius: 8px;
+    background: rgba(15,16,27,.55);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.setup-mode-switch {
+    position: absolute;
+    z-index: 1;
+    right: 14px;
+    bottom: 14px;
+    display: flex;
+    gap: 5px;
+    padding: 5px;
+    border: 1px solid rgba(255,255,255,.2);
+    border-radius: 12px;
+    background: rgba(15,16,27,.58);
+    backdrop-filter: blur(8px);
+}
+
+.setup-mode-switch button {
+    padding: 8px 13px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: rgba(255,255,255,.78);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.setup-mode-switch button.active {
+    background: #b9ebce;
+    color: #283c32;
+}
+
+.setup-device {
+    display: block;
+}
+
+.setup-device select {
+    width: 100%;
+    min-height: 48px;
+    padding: 10px 14px;
+    border: 1px solid rgba(151,149,183,.35);
+    border-radius: 11px;
+    outline: none;
+    background: rgba(255,255,255,.76);
+    color: #45445f;
+    font: inherit;
+    font-size: 13px;
+}
+
+.setup-device select:focus {
+    border-color: #7774aa;
+}
+
+/* 하단 슬라이딩 내비게이션 */
+.app-shell > .bottom-nav {
+    position: fixed;
+    z-index: 5;
+    left: 50%;
+    bottom: 24px;
+    width: min(440px, calc(100% - 32px));
+    transform: translateX(-50%);
+}
+
+.bottom-nav-track {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 6px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,.8);
+    border-radius: 18px;
+    background: rgba(35,37,62,.88);
+    box-shadow: 0 12px 35px rgba(35,37,70,.22);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+}
+
+.bottom-nav-slider {
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 6px;
+    width: calc((100% - 12px) / 3);
+    border: 1px solid rgba(255,255,255,.55);
+    border-radius: 13px;
+    background: linear-gradient(135deg, #c5f1d5, #a9dfc1);
+    box-shadow: 0 3px 12px rgba(0,0,0,.12);
+    transition: transform .32s cubic-bezier(.2,.8,.2,1);
+    pointer-events: none;
+}
+
+.bottom-nav-item {
+    position: relative;
+    z-index: 1;
+    min-width: 0;
+    min-height: 48px;
+    padding: 8px 4px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: rgba(255,255,255,.78);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    transition: color .25s;
+}
+
+.bottom-nav-item.selected {
+    color: #293d33;
+}
+
+.bottom-nav-item:focus-visible {
+    outline-color: #b9ebce;
+    outline-offset: -2px;
+}
+
+/* 작은 화면 */
+@media (max-width: 760px) {
+    .app-shell > .setup-page {
+        width: calc(100% - 28px);
+        padding-top: 25px;
+        padding-bottom: 110px;
+    }
+
+    .setup-layout {
+        grid-template-columns: 1fr;
+        gap: 16px;
+    }
+
+    .setup-card {
+        padding: 23px;
+        border-radius: 19px;
+    }
+
+    .setup-preview {
+        min-height: 230px;
+    }
+
+    .setup-preview-video {
+        min-height: 230px;
+    }
+
+    .app-shell > .bottom-nav {
+        bottom: 14px;
+    }
+}
+
+
+
 </style>
 </head>
 <body>
