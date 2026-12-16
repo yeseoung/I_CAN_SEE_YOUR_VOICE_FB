@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # config.toml의 주소·포트·런타임(기본 KERNIX)으로 서버를 띄우고, 한 화면에서 PostgreSQL 상태와 서버 로그를 계속 보여 준다.
-# Ctrl+C면 서버도 끈다. 브라우저로 더 자세히 보려면 관리자 페이지 /admin
+# Ctrl+C면 서버와 이 컴퓨터의 PostgreSQL도 함께 끈다. 브라우저로 더 자세히 보려면 관리자 페이지 /admin
 #   ./tools/run_server.sh                         config.toml대로
 #   MODEL_RUNTIME=tflite ./tools/run_server.sh    TFLite로 (KERNIX를 못 쓰는 컴퓨터는 서버가 알아서 TFLite)
 #   HOST=0.0.0.0 PORT=8443 ./tools/run_server.sh --ssl-keyfile certs/key.pem --ssl-certfile certs/cert.pem
@@ -28,14 +28,28 @@ PG_ISREADY="$(command -v pg_isready || echo "$PG_BIN/pg_isready")"
 export PGPASSWORD="$DB_PASSWORD" PYTHONUNBUFFERED=1  # print가 로그 파일에 바로 쓰이게
 q() { "$PSQL" -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -P footer=off -c "$1" 2>&1 || true; }
 pg_up() { "$PG_ISREADY" -q -h "$DB_HOST" -p "$DB_PORT"; }
+db_is_local() { [[ "$DB_HOST" == localhost || "$DB_HOST" == 127.0.0.1 ]]; }
+stop_db() {
+  db_is_local && pg_up || return 0
+  # 다른 프로그램(psql 등)이 연결돼 있으면 그대로 둔다. 연결이 남은 채 끄면 정상 종료가 안 된다
+  local others
+  others="$("$PSQL" -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" -Atc "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend' AND pid <> pg_backend_pid()" 2>/dev/null)"
+  if [[ "$others" != 0 ]]; then
+    echo "PostgreSQL은 켜 둡니다 (다른 연결: ${others:-확인 못 함}). 끄려면: brew services stop postgresql@17"
+  elif brew services stop postgresql@17 >/dev/null; then
+    echo "PostgreSQL도 껐습니다."
+  else
+    echo "PostgreSQL을 끄지 못했습니다: brew services info postgresql@17" >&2
+  fi
+}
 
 # 1. 런타임은 서버(main.py)가 정한다: MODEL_RUNTIME 환경변수 > config.toml > tflite, KERNIX를 못 쓰면 tflite
 
-# 2. PostgreSQL: 이 컴퓨터의 DB가 꺼져 있으면 Homebrew 서비스로 켠다
+# 2. PostgreSQL: 이 컴퓨터의 DB가 꺼져 있으면 Homebrew 서비스로 켠다 (run: 로그인할 때 저절로 켜지게 등록하지 않는다)
 if ! pg_up; then
-  [[ "$DB_HOST" == localhost || "$DB_HOST" == 127.0.0.1 ]] || { echo "PostgreSQL($DB_HOST:$DB_PORT)에 연결할 수 없습니다." >&2; exit 1; }
+  db_is_local || { echo "PostgreSQL($DB_HOST:$DB_PORT)에 연결할 수 없습니다." >&2; exit 1; }
   echo "PostgreSQL이 꺼져 있어 켭니다..."
-  brew services start postgresql@17 >/dev/null
+  brew services run postgresql@17 >/dev/null
   for _ in $(seq 20); do pg_up && break; sleep 0.5; done
   pg_up || { echo "PostgreSQL을 켜지 못했습니다: brew services info postgresql@17" >&2; exit 1; }
 fi
@@ -54,16 +68,18 @@ SERVER=$!
 STARTED="$(date '+%F %T')"
 stop_server() {
   set +e  # 종료된 서버의 wait는 143을 돌려준다. set -e면 거기서 멈춰 안내 문구가 안 나온다
+  trap '' INT TERM HUP  # 끄는 중에 Ctrl+C를 또 눌러도 끝까지 끈다
   kill "$SERVER" 2>/dev/null
   wait "$SERVER" 2>/dev/null
   echo; echo "서버를 껐습니다. 로그: $LOG"
+  stop_db
 }
 trap stop_server EXIT
-trap 'exit 0' INT TERM
+trap 'exit 0' INT TERM HUP
 
 echo "서버 시작 중 (모델 로딩에 몇 초 걸립니다)..."
 until tail -n +"$FROM" "$LOG" | grep -q "Application startup complete"; do
-  kill -0 "$SERVER" 2>/dev/null || { echo "서버가 시작하지 못했습니다:" >&2; tail -n +"$FROM" "$LOG" | tail -n 20 >&2; trap - EXIT; exit 1; }
+  kill -0 "$SERVER" 2>/dev/null || { echo "서버가 시작하지 못했습니다:" >&2; tail -n +"$FROM" "$LOG" | tail -n 20 >&2; trap - EXIT; stop_db; exit 1; }
   sleep 0.5
 done
 

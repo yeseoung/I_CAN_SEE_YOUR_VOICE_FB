@@ -122,7 +122,7 @@ v3, asl   입력 (1, 75) → Normalization → Flatten
 | `v1` | 한 사람의 지문자 영상 |
 | `v2` | AI Hub 수어 영상 데이터의 지문자(CROWD) 17명 13,709클립, 글자 영상 32개 |
 | `v2.1` | `v2` 데이터 + 직접 녹화 70클립 |
-| `v3` | `v2.1`과 같은 종류의 데이터를 한 프레임씩 나눠 학습 |
+| `v3` | `v2.1`과 같은 종류의 데이터에 직접 녹화한 한글 31자를 더해 한 프레임씩 나눠 학습 |
 | `asl` | [ASLNow!](https://huggingface.co/datasets/sid220/asl-now-fingerspelling)(MIT) 손 좌표 2,122장 + 직접 녹화 160개(3,200프레임) |
 
 학습 코드는 [I_CAN_SEE_YOUR_VOICE](https://github.com/yeseoung/I_CAN_SEE_YOUR_VOICE) 저장소에 있습니다. `v3`와 영어 모델의 최신 학습 코드는 아직 그 저장소에 올리지 않았습니다.
@@ -136,7 +136,7 @@ v3, asl   입력 (1, 75) → Normalization → Flatten
 | `v1` | 75.5% |
 | `v2` | 17.9% |
 | `v2.1` | 17.4% |
-| `v3` | 17.4% |
+| `v3` | 16.6% |
 
 - 학습 프로젝트의 평가 코드로 쟀습니다. 손 좌표를 찾는 도구(OpenPose)와 확정 규칙이 이 서버와 달라서, **웹캠에서의 정확도와는 다릅니다.** 특히 서버의 `v3`에는 0.25초 유지 규칙이 더 있습니다.
 
@@ -178,7 +178,7 @@ Homebrew가 있는 macOS 기준입니다.
 
 ```bash
 brew install uv postgresql@17
-brew services start postgresql@17
+brew services run postgresql@17
 export PATH="$(brew --prefix postgresql@17)/bin:$PATH"
 
 git clone https://github.com/yeseoung/I_CAN_SEE_YOUR_VOICE_FB.git
@@ -221,9 +221,9 @@ export KERNIX_ROOT="$(cd ../KERNIX && pwd)"
 ./tools/run_server.sh
 ```
 
-PostgreSQL이 꺼져 있으면 켜고, 서버를 실행한 뒤 접속자, 열린 회의, 로그를 한 화면에 보여 줍니다. `Ctrl+C`로 끕니다. 로그는 `logs/server.log`에 쌓입니다.
+PostgreSQL이 꺼져 있으면 켜고, 서버를 실행한 뒤 접속자, 열린 회의, 로그를 한 화면에 보여 줍니다. `Ctrl+C`를 누르면 서버와 PostgreSQL을 함께 끕니다. `psql`처럼 DB에 연결된 다른 프로그램이 있으면 PostgreSQL은 켜 둡니다. 로그는 `logs/server.log`에 쌓입니다.
 
-서버만 직접 켜려면 다음 명령을 씁니다.
+서버만 직접 켜려면 다음 명령을 씁니다. PostgreSQL은 먼저 켜 두어야 합니다(`brew services run postgresql@17`).
 
 ```bash
 uv run uvicorn model_api_test.main:app --app-dir src
