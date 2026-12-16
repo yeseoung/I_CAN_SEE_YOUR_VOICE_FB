@@ -1,5 +1,5 @@
 /* 세 페이지(app.html, admin.html, index.html)가 같이 쓰는 색·글꼴·타일·유리·버튼. 테마는 theme.js가 <html data-theme>로 정한다.
-   내용은 타일(.card)에 담는다. 배경 그래디언트가 비치고, 홈 가운데 타일만 불투명하다. 유리(.glass)는 내용 위에 떠 있는 막대에만 쓴다 */
+   내용은 타일(.card)에 담는다. 배경이 비치고, 홈 가운데 타일이 가장 덜 비친다. 유리(.glass)는 내용 위에 떠 있는 막대에만 쓴다 */
 @import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css");
 
 :root {
@@ -12,22 +12,24 @@
 :root, [data-theme="dark"] {
     color-scheme: dark;
     --ground: #000; --card: #1D1D1F;
-    --ink: #F5F5F7; --ink-2: #A1A1A6; --link: #2997FF;
+    --ink: #F5F5F7; --ink-2: #A1A1A6; --link: #40A2FF;
     --line: rgba(255, 255, 255, .14); --field-line: #6E6E73; --fill: rgba(255, 255, 255, .08); --fill-2: rgba(255, 255, 255, .16);
-    --live: #30D158; --danger: #FF6961; --warning: #FFB340;
+    --live: #30D158; --danger: #FF756D; --warning: #FFB340;
     --bar: rgba(44, 44, 47, .62); --bar-edge: rgba(255, 255, 255, .16);
     --glow-1: rgba(0, 113, 227, .2); --glow-2: rgba(94, 92, 230, .17);
     --name-1: #2997FF; --name-2: #9C9AFF;
+    --photo: url("/static/bg-dark.webp"); --photo-tint: #A9CBFF; --photo-opacity: .21;
 }
 [data-theme="light"] {
     color-scheme: light;
     --ground: #F5F5F7; --card: #FFF;
-    --ink: #1D1D1F; --ink-2: #5F5F64; --link: #0066CC;
+    --ink: #1D1D1F; --ink-2: #55555A; --link: #005BB8;
     --line: rgba(0, 0, 0, .12); --field-line: #86868B; --fill: rgba(0, 0, 0, .05); --fill-2: rgba(0, 0, 0, .1);
-    --live: #007D2B; --danger: #D70015; --warning: #8A4B00;
+    --live: #006E26; --danger: #C40013; --warning: #8A4B00;
     --bar: rgba(255, 255, 255, .66); --bar-edge: rgba(0, 0, 0, .1);
     --glow-1: rgba(0, 113, 227, .09); --glow-2: rgba(94, 92, 230, .08);
     --name-1: #0071E3; --name-2: #5E5CE6;
+    --photo: url("/static/bg-light.webp"); --photo-tint: #FFF; --photo-opacity: .1;
 }
 
 * { box-sizing: border-box; }
@@ -35,6 +37,11 @@ html { background: var(--ground); }
 body {
     margin: 0; min-height: 100vh; color: var(--ink); font-family: var(--font);
     -webkit-font-smoothing: antialiased; font-feature-settings: "tnum";
+}
+/* 배경 사진: 맞닿는 두 손. 화면을 꽉 채워 경계가 없고, 사이트의 파랑을 입혀 옅게 깐다. 그 위로 아래의 빛이 지나간다 */
+html::before {
+    content: ""; position: fixed; z-index: -2; inset: 0; height: 100lvh; pointer-events: none; opacity: var(--photo-opacity);
+    background: linear-gradient(var(--photo-tint), var(--photo-tint)), var(--photo) center / cover no-repeat; background-blend-mode: multiply;
 }
 /* 배경 그래디언트: 두 빛이 아주 천천히 움직인다. transform만 바꿔 다시 그리지 않는다 */
 body::before, body::after { content: ""; position: fixed; z-index: -1; width: 110vmax; height: 110vmax; pointer-events: none; }
@@ -50,8 +57,8 @@ button { cursor: pointer; }
 :focus-visible { outline: 3px solid var(--link); outline-offset: 2px; }
 
 .card { position: relative; background: color-mix(in srgb, var(--card) var(--card-alpha), transparent); box-shadow: inset 0 0 0 1px var(--line); border-radius: 28px; }
-.home-page .card { --card-alpha: 20%; }  /* 홈: 투명도 80%, 가운데만 불투명 */
-.home-page .home-hero { background: var(--card); box-shadow: none; }
+.home-page .card { --card-alpha: 20%; }  /* 홈: 투명도 80% */
+.home-page .home-hero { --card-alpha: 80%; box-shadow: none; }  /* 가운데 슬로건 타일: 뒤의 손이 비치는 만큼만 */
 .glass {
     position: relative; background: var(--bar); box-shadow: inset 0 0 0 1px var(--bar-edge), 0 8px 32px rgba(0, 0, 0, .16);
     -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8);
